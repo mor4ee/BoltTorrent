@@ -1,4 +1,4 @@
-name: Update Windows installation instructions for 2.9.2-manual.1
+name: Announce upstream merge of PR 173 in 2.9.2-manual.1
 on:
   push:
     branches: [release/manual-2.9.2-1]
@@ -20,9 +20,13 @@ jobs:
           set -euo pipefail
           endpoint='repos/mor4ee/BoltTorrent/releases/500491284'
           gh api "$endpoint" > before.json
-          jq -e '.tag_name == "2.9.2-manual.1" and .updated_at == "2026-12-28T07:18:29Z" and .assets[0].digest == "sha256:727218dd2aaf0b0dc967587f1c5d15d6f64ed387ce924eca2b0fb16653cdf0a9"' before.json >/dev/null
+          jq -e '.tag_name == "2.9.2-manual.1" and .updated_at == "2026-12-28T15:03:24Z" and .assets[0].digest == "sha256:727218dd2aaf0b0dc967587f1c5d15d6f64ed387ce924eca2b0fb16653cdf0a9"' before.json >/dev/null
           cat > notes.md <<'END_NOTES'
           **Unofficial portable build for Windows x64**, based on [BoltTorrent 2.9.2](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.2). The executable is unsigned.
+
+          > **[PR #173](https://github.com/Piwqust/BoltTorrent/pull/173) was merged.** The next official BoltTorrent release will include the option to delete the original `.torrent` file after manually adding a download.
+          >
+          > **Автор BoltTorrent принял [наш PR #173](https://github.com/Piwqust/BoltTorrent/pull/173).** В следующей официальной версии можно будет автоматически удалять исходный файл `.torrent` после ручного добавления загрузки.
 
           ## English
 
