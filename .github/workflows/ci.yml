@@ -24,7 +24,7 @@ jobs:
       - name: Test settings compatibility
         run: cargo test --locked --lib -p bolttorrent-core old_settings_read_with_todays_behaviour
       - name: Test manual cleanup and watch folders
-        run: cargo test --locked --lib -p bolttorrent-services watch::tests::
+        run: "cargo test --locked --lib -p bolttorrent-services watch::tests::"
   portable:
     runs-on: windows-2025
     timeout-minutes: 90
