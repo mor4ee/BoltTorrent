@@ -43,6 +43,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force stage/bolttorrent-data
           Copy-Item tools/portable/README.txt stage/bolttorrent-data
+          Set-Content -Encoding ascii stage/bolttorrent-data/config.toml '# Portable test profile'
           Copy-Item target/local/bolttorrent.exe stage
           Copy-Item LICENSE, NOTICE, THIRD-PARTY-NOTICES.md, README.md, CHANGELOG.md, CHANGELOG.ru.md stage
           Copy-Item crates/bolttorrent_setup/assets/LICENSE-with-icons.txt stage
