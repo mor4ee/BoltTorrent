@@ -1,55 +1,76 @@
-name: Publish the verified Windows portable ZIP
+name: Update Windows installation instructions for 2.9.2-manual.1
 on:
   push:
     branches: [release/manual-2.9.2-1]
     paths: ['.github/workflows/ci.yml']
 permissions: {}
 jobs:
-  publish:
+  notes:
     if: github.repository == 'mor4ee/BoltTorrent' && github.actor == 'mor4ee'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      actions: read
       contents: write
     steps:
-      - name: Verify the original archive and publish it with the matching source tag
+      - name: Edit only the existing release description
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: mor4ee/BoltTorrent
-          ZIP: 'BoltTorrent-2.9.2-manual-windows-x64.zip'
-          TAG: '2.9.2-manual.1'
-          SOURCE: 'ea99741582cdedb8d12157c94274eade8b6b25e1'
-          TITLE: 'BoltTorrent 2.9.2 · Windows x64 Portable · Unofficial build / Неофициальная сборка'
         shell: bash
         run: |
           set -euo pipefail
-          gh api repos/mor4ee/BoltTorrent/actions/artifacts/18029295346/zip > "$ZIP"
-          echo "727218dd2aaf0b0dc967587f1c5d15d6f64ed387ce924eca2b0fb16653cdf0a9  $ZIP" | sha256sum --check
-          unzip -tq "$ZIP"
+          endpoint='repos/mor4ee/BoltTorrent/releases/500491284'
+          gh api "$endpoint" > before.json
+          jq -e '.tag_name == "2.9.2-manual.1" and .updated_at == "2026-12-28T07:18:29Z" and .assets[0].digest == "sha256:727218dd2aaf0b0dc967587f1c5d15d6f64ed387ce924eca2b0fb16653cdf0a9"' before.json >/dev/null
           cat > notes.md <<'END_NOTES'
           **Unofficial portable build for Windows x64**, based on [BoltTorrent 2.9.2](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.2). The executable is unsigned.
-          
+
+          ## English
+
           ### New setting
-          
+
           Enable **Settings → Downloads → When adding → Delete the original .torrent**. The option is off by default.
-          
+
           When you open or drop a local `.torrent`, BoltTorrent permanently deletes the original file only after saving a new download. This also works when adding paused or with the add dialog turned off. Cancelling, adding a duplicate, merging trackers or encountering an error leaves the original in place. Watch folders retain their own settings.
-          
-          ### Run the portable build
-          
+
+          ### Run separately with a new profile
+
           Extract **BoltTorrent-2.9.2-manual-windows-x64.zip** into a new folder. Close any running copy of BoltTorrent, then launch `bolttorrent.exe`. Keep the included `bolttorrent-data` folder next to the executable for a separate profile.
-          
-          ### По-русски
-          
+
+          ### Replace an installed copy of BoltTorrent 2.9.2 on Windows
+
+          To keep your settings, torrent list and progress, **replace only `bolttorrent.exe`**. Do not copy the ZIP’s `bolttorrent-data` folder into the installation directory. Its `config.toml` would make BoltTorrent open a separate profile.
+
+          1. Find the installation folder. In Task Manager, right-click `bolttorrent.exe` and select **Open file location**. Then right-click the BoltTorrent tray icon and choose **Exit**. Wait for the process to stop.
+          2. Press **Win + R**, open `%APPDATA%\bolttorrent` and back up the entire folder to a separate location. If you set `data_dir` in `config.toml`, back up that directory too. Leave your downloaded files in place.
+          3. Extract the ZIP to a temporary folder. In the installation folder, rename the original `bolttorrent.exe` to `bolttorrent.exe.bak`. Copy only the new `bolttorrent.exe` into that folder.
+          4. Start BoltTorrent from your usual shortcut. Check your torrent list, progress and settings before enabling the new option. If the list is empty, exit and check which profile is in use before adding anything.
+
+          **Updates and rollback.** Official updates can replace this build. Choose **Tell me** under **Updates** to decide when to install them. To revert to 2.9.2, exit BoltTorrent, move the fork’s EXE out of the installation folder and rename `bolttorrent.exe.bak` back to `bolttorrent.exe`.
+
+          ## По-русски
+
           Включите **Настройки → Загрузки → При добавлении → Удалять исходный файл .torrent**. По умолчанию эта опция выключена. При ручном добавлении новой загрузки исходный файл удаляется безвозвратно. При отмене, ошибке или добавлении дубликата файл останется на месте.
-          
+
+          ### Как запустить сборку с отдельным профилем
+
           Это неофициальная сборка для Windows x64 без цифровой подписи. Распакуйте ZIP в новую папку, закройте запущенный клиент и откройте `bolttorrent.exe`. Для отдельного профиля оставьте рядом папку `bolttorrent-data`.
-          
+
+          ### Как заменить установленный BoltTorrent 2.9.2 в Windows и сохранить раздачи и настройки
+
+          **Замените только `bolttorrent.exe`.** Не копируйте в папку установки каталог `bolttorrent-data` из архива. Из-за файла `config.toml` внутри него BoltTorrent откроет отдельный профиль.
+
+          1. В диспетчере задач нажмите правой кнопкой на `bolttorrent.exe` и выберите **Открыть расположение файла**. Затем закройте BoltTorrent через **Выход** в меню значка в трее. Дождитесь завершения процесса.
+          2. Нажмите **Win + R**, откройте `%APPDATA%\bolttorrent` и сохраните резервную копию всей папки в другом месте. Если в `config.toml` задан параметр `data_dir`, скопируйте и указанный там каталог. Сами скачанные файлы оставьте на месте.
+          3. Распакуйте ZIP во временную папку. В папке установки переименуйте оригинальный `bolttorrent.exe` в `bolttorrent.exe.bak`. Скопируйте туда только новый `bolttorrent.exe`.
+          4. Запустите клиент привычным ярлыком. Проверьте список раздач, прогресс и настройки, затем включите новую опцию. Если список пуст, закройте клиент и проверьте, какой профиль он открыл, прежде чем добавлять раздачи заново.
+
+          **Обновления и возврат к официальной версии.** Официальное обновление может заменить эту сборку. Чтобы самостоятельно выбирать момент установки, в разделе **Обновления** выберите **Сообщать**. Для возврата к версии 2.9.2 закройте клиент, переместите EXE форка из папки установки и верните файлу `bolttorrent.exe.bak` имя `bolttorrent.exe`.
+
           [Source code](https://github.com/mor4ee/BoltTorrent/tree/ea99741582cdedb8d12157c94274eade8b6b25e1) · [Build and tests](https://github.com/mor4ee/BoltTorrent/actions/runs/52239849545) · [Upstream PR #173 and screenshots](https://github.com/Piwqust/BoltTorrent/pull/173)
-          
+
           **SHA-256 (ZIP)**
           `727218dd2aaf0b0dc967587f1c5d15d6f64ed387ce924eca2b0fb16653cdf0a9`
           END_NOTES
-          gh release create "$TAG" "$ZIP" --target "$SOURCE" --title "$TITLE" --notes-file notes.md --latest
-          gh release view "$TAG" --json url,tagName,isDraft,isPrerelease,assets
+          jq -n --rawfile body notes.md '{body: $body}' > payload.json
+          gh api --method PATCH "$endpoint" --input payload.json > after.json
+          jq -e --rawfile body notes.md '.body == $body and .assets[0].digest == "sha256:727218dd2aaf0b0dc967587f1c5d15d6f64ed387ce924eca2b0fb16653cdf0a9"' after.json
