@@ -1,3 +1,16 @@
+## BoltTorrent 2.9.2 · Unofficial Windows fork
+
+**[Download this fork · Скачать сборку форка (Windows x64, portable ZIP, 41.9 MB)](https://github.com/mor4ee/BoltTorrent/releases/download/2.9.2-manual.1/BoltTorrent-2.9.2-manual-windows-x64.zip)** · [Release notes / О релизе](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.2-manual.1)
+
+This fork can automatically delete the original `.torrent` file after you manually add a new download. [BoltTorrent 2.9.2](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.2) offers this option only for watch folders. To enable it, go to **Settings → Downloads → When adding → Delete the original .torrent**.
+
+В этом форке можно автоматически удалять исходный файл `.torrent` и при ручном добавлении загрузки. Включите **Настройки → Загрузки → При добавлении → Удалять исходный файл .torrent**. По умолчанию опция выключена. При отмене, ошибке или добавлении дубликата файл останется на месте.
+
+> This build is unsigned. The download buttons below are for the original project.<br>
+> Сборка без цифровой подписи. Кнопки ниже ведут к официальным версиям BoltTorrent.
+
+---
+
 <div align="center">
 
 <p><a id="window"></a><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg"><img src="docs/media/logo-light.svg" width="420" alt="BoltTorrent"></picture></p>
