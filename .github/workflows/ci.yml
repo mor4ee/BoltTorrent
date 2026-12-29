@@ -49,7 +49,7 @@ jobs:
           Get-FileHash stage/bolttorrent.exe -Algorithm SHA256 | Format-List
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: BoltTorrent-2.9.3-mixed-dpi-windows-x64
+          name: BoltTorrent-2.9.3-mixed-dpi.2-windows-x64
           path: stage/
           retention-days: 14
           if-no-files-found: error
