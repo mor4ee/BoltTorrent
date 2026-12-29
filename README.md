@@ -1,23 +1,23 @@
-## BoltTorrent 2.9.3 · Windows x64 Portable · Mixed DPI
+## BoltTorrent 2.9.3 · Windows x64 Portable · Mixed DPI 2
 
-**[Скачать тестовую сборку · Download test build (ZIP, 42.8 MiB)](https://github.com/mor4ee/BoltTorrent/releases/download/2.9.3-mixed-dpi.1/BoltTorrent-2.9.3-mixed-dpi-windows-x64.zip)**<br>
-[Описание и инструкция · Release notes](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.3-mixed-dpi.1) · [Исходный код сборки · Source](https://github.com/mor4ee/BoltTorrent/tree/2.9.3-mixed-dpi.1) · [14/14 Windows tests](https://github.com/mor4ee/BoltTorrent/actions/runs/52559525250)
+**[Скачать сборку · Download Windows x64 (ZIP, 42.8 MiB)](https://github.com/mor4ee/BoltTorrent/releases/download/2.9.3-mixed-dpi.2/BoltTorrent-2.9.3-mixed-dpi.2-windows-x64.zip)**<br>
+[Инструкция · Release notes](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.3-mixed-dpi.2) · [Исходный код сборки · Source](https://github.com/mor4ee/BoltTorrent/tree/2.9.3-mixed-dpi.2) · [15/15 Windows tests](https://github.com/mor4ee/BoltTorrent/actions/runs/52566503329)
 
-### Возврат окна из трея на нужный монитор
+### Сохранение положения и размера окна при возврате из трея
 
-На мониторах с разным масштабом Windows (например, 100% и 150%) после 30 секунд в трее окно BoltTorrent могло открыться на основном экране вместо второго. В этой сборке при перемещении окна клиент [запрашивает текущий монитор у Windows](https://github.com/mor4ee/BoltTorrent/commit/2503414b275bfee9b07308ea560c886b6443ce74). Дополнительная настройка не нужна.
+Если у мониторов разный масштаб Windows, после 30 секунд в трее BoltTorrent мог открыться на основном экране. Первая сборка Mixed DPI исправила выбор монитора, но окно иногда увеличивалось. Вторая сборка [создаёт окно сразу на нужном экране](https://github.com/mor4ee/BoltTorrent/compare/6477fce8911521e591f5413beb7a1dc443dc7dca...2ab3f12b240b5445b805c208b06b7ecde1ae4573). На двух мониторах с масштабом 100% и 150% проверили, что после размещения через FancyZones окно возвращается на прежнее место с тем же размером.
 
-**Неофициальная тестовая сборка без цифровой подписи.** Закройте BoltTorrent через меню в трее и распакуйте ZIP в новую папку. Для отдельного профиля оставьте `bolttorrent-data` рядом с `bolttorrent.exe`. Переместите окно на второй монитор, уберите в трей на минуту и проверьте, где оно откроется.
+**Неофициальная сборка без цифровой подписи.** Закройте BoltTorrent через меню в трее и распакуйте ZIP в новую папку. Для отдельного профиля оставьте `bolttorrent-data` рядом с `bolttorrent.exe`. Исправление работает автоматически.
 
-### Restore the window on the correct monitor
+### Restore the window on the same display at the same position and size
 
-With different Windows display scales (for example, 100% and 150%), BoltTorrent could reopen on the primary screen after more than 30 seconds in the tray. This build asks Windows which monitor contains the window when you move it. The fix is automatic.
+On Windows displays with different scales, BoltTorrent could reopen on the primary display after 30 seconds in the tray. The first Mixed DPI build restored the correct monitor, but the window could grow. This build creates the window directly on the destination display. A manual test with FancyZones and two displays at 100% and 150% scaling confirmed that both position and size were preserved.
 
-**Unofficial, unsigned test build.** Exit BoltTorrent from the tray and extract the ZIP into a new folder. Keep `bolttorrent-data` beside `bolttorrent.exe` for a separate profile. Move the window to the second screen, send it to the tray for a minute, then check where it reopens.
+**Unofficial, unsigned build.** Exit BoltTorrent from the tray and extract the ZIP into a new folder. Keep `bolttorrent-data` beside `bolttorrent.exe` for a separate profile. No setting is required.
 
 > Автоудаление исходного `.torrent` после ручного добавления уже есть в [официальной версии 2.9.3](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.3) благодаря [PR #173](https://github.com/Piwqust/BoltTorrent/pull/173).<br>
 > Automatic removal of the original `.torrent` after a manual add shipped in the official 2.9.3 release.<br>
-> [Предыдущая сборка форка · Previous fork build (2.9.2)](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.2-manual.1)
+> [Сборка 2.9.2 · Earlier 2.9.2 build](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.2-manual.1)
 
 ---
 
