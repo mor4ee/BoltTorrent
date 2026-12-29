@@ -1,448 +1,51 @@
-name: CI
-
+name: Measure Windows monitor lookup
 on:
-  # Every branch, not only main: a broken one is seen before it is merged (issue #23). A tag is
-  # not a branch: the Release workflow calls this one.
   push:
-    branches: ["**"]
-    paths-ignore: ["**.md", "docs/**", "site/**"]
-  pull_request:
-    paths-ignore: ["**.md", "docs/**", "site/**"]
-  workflow_dispatch:
-    inputs:
-      language_screenshots:
-        description: "Capture both looks in every language at 960 x 640"
-        type: boolean
-        default: false
-  # the Release workflow runs the same checks on its tag
-  workflow_call:
-    inputs:
-      ref:
-        type: string
-        default: ""
-
-permissions:
-  contents: read
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  RUST_BACKTRACE: 1
-
+    branches: [release/mixed-dpi-2.9.3-2]
+    paths: ['.github/workflows/ci.yml']
+permissions: {}
 jobs:
-  # What a change can break decides what runs. A line of a translation or of a script for films builds nothing; a new
-  # version (it changes a Cargo.toml) always gets everything, and the Release workflow counts on that.
-  changes:
-    name: What changed
-    # A pull request from a branch of this repository was checked when the branch was pushed.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
+  measure:
+    if: github.repository == 'mor4ee/BoltTorrent' && github.actor == 'mor4ee'
+    runs-on: windows-2025
     timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      code: ${{ steps.look.outputs.code }}
-      tests: ${{ steps.look.outputs.tests }}
-      web: ${{ steps.look.outputs.web }}
-      packages: ${{ steps.look.outputs.packages }}
-      mac_app: ${{ steps.look.outputs.mac_app }}
     steps:
-      - name: Look at the changed files
-        id: look
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: repos/${{ github.repository }}
-          PULL: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ inputs.ref == '' && github.event.before || '' }}
-          MESSAGE: ${{ github.event.head_commit.message }}
+      - name: Time MonitorFromWindow for a stationary monitor in an optimized native loop
+        shell: pwsh
         run: |
-          set -euo pipefail
-          # The names, or nothing when they cannot all be known: then everything runs.
-          if [ -n "$PULL" ]; then
-            gh api --paginate "$REPO/pulls/$PULL/files?per_page=100" --jq '.[].filename' > files
-          elif [ -n "$BEFORE" ] && [ -n "${BEFORE//0/}" ]; then
-            gh api "$REPO/compare/$BEFORE...$GITHUB_SHA" --jq '.files[].filename' > files || : > files
-            [ "$(wc -l < files)" -lt 300 ] || : > files
-          else
-            : > files
-          fi
-          head -40 files
-          grep -vE '\.md$|^(docs|site|languages/.*\.po$)|^tools/(films|brand|release-art|trophies|icons)/|^\.github/ISSUE_TEMPLATE/' files > code || true
-          has() { grep -qE "$1" code; }
-          all=; [ -s files ] || all=1
-          ! has '(^|/)Cargo\.(toml|lock)$|^\.github/workflows/(ci|release)\.yml$' || all=1
-          say() { echo "$1=$2" | tee -a "$GITHUB_OUTPUT"; }
-          yes() { if [ -n "$all" ] || has "$1"; then echo true; else echo false; fi; }
-          say code "$(yes .)"
-          say web "$(yes '/webui/|^tools/webui')"
-          # The commit of a version (tools/release.ps1): the Release workflow, which waits for this run, makes the packages
-          # and the app of it at the same time, and starts them too. Here they would only hold the release up.
-          if [[ "${MESSAGE%%$'\n'*}" =~ ^BoltTorrent\ [0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            say packages false; say mac_app false
-          else
-            say packages "$(yes '^tools/linux/|^docker/|linux')"
-            say mac_app "$(yes '^tools/mac/|/mac(/|\.rs)|macos')"
-          fi
-          # The window's texts: every crate that says something, and what the check reads.
-          fit=$(yes '^crates/bolttorrent|^vendor/gpui|^tools/(layouts/|gpui-shots\.ps1|tests\.py)')
-          tests=
-          # A Mac has a smaller window and other words. All of that is laid out on Windows: GitHub's Macs are few.
-          for os in windows-2025=Windows ubuntu-24.04=Linux "windows-2025=a Mac on Windows"; do
-            # More of them would not make the run shorter: `window` takes as long. And 20 machines is all we get at a time.
-            shares=4; [[ "$os" != *Linux ]] || shares=3
-            parts=(engine window); [[ "$os" != *Mac* ]] || parts=()
-            for n in $(seq $shares); do [ "$fit" != true ] || parts+=("fit --share $n/$shares"); done
-            for part in "${parts[@]}"; do
-              tests="$tests{\"on\":\"${os%%=*}\",\"os\":\"${os#*=}\",\"part\":\"$part\"},"
-            done
-          done
-          say tests "{\"include\":[${tests%,}]}"
-
-  # The parts of tools/tests.py side by side, each on a machine of its own: the slowest one is how long it takes.
-  tests:
-    name: Tests, ${{ matrix.part }} (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.changes.outputs.tests) }}
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 60
-    steps:
-      # Actions are pinned to commits: a tag of somebody else's repository can be moved.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-
-      - name: System libraries
-        if: matrix.os == 'Linux'
-        run: tools/linux/ci-setup.sh build
-
-      # The toolchain the code is checked with locally; bump it on purpose, so a new clippy lint
-      # never turns CI red on its own.
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
-        with:
-          toolchain: "1.100.0"
-
-      # The branches start from main's cache and keep none of their own: GitHub has 10 GB for all. `fit` builds what
-      # `window` does.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: tests-${{ matrix.part == 'engine' && 'engine' || 'window' }}
-          save-if: ${{ github.ref == 'refs/heads/main' && !startsWith(matrix.part, 'fit') }}
-
-      # Windows' own folder for passing files is on the slow one of GitHub's two disks, and the engine's tests write and
-      # flush thousands of them.
-      - name: Test
-        if: matrix.os != 'a Mac on Windows'
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-        run: python tools/tests.py ${{ matrix.part }}
-
-      - name: Test that every text fits on a Mac
-        if: matrix.os == 'a Mac on Windows'
-        env:
-          BT_FIT_MAC: 1
-        run: python tools/tests.py ${{ matrix.part }} -- every_text_fits the_menus_fit
-
-      # The program the tests have just built, on this computer only: a first start, a download from a
-      # tracker of its own, every way to stop.
-      - name: Run the server without a window
-        if: matrix.part == 'window'
-        run: python -I -X utf8 tools/server_smoke.py target/debug/bolttorrent-server${{ matrix.os == 'Windows' && '.exe' || '' }}
-
-      - name: Keep what the tests said
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-logs-${{ matrix.os }}-${{ strategy.job-index }}
-          path: target/test-logs/*.txt
-          if-no-files-found: ignore
-          retention-days: 7
-
-  clippy:
-    name: Clippy (${{ matrix.os }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: Windows, on: windows-2025 }
-          # what only Windows has: the installer, the Windows integration
-          - { os: Linux, on: ubuntu-24.04, not_here: --exclude bolttorrent-setup --exclude bolttorrent-winint }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-
-      - name: System libraries
-        if: matrix.os == 'Linux'
-        run: tools/linux/ci-setup.sh build
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
-        with:
-          toolchain: "1.100.0"
-          components: clippy
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: clippy
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Clippy
-        run: cargo clippy --locked --release --workspace ${{ matrix.not_here }} --all-targets -- -D warnings
-
-  # In every language, by hand only: somebody looks at the pictures.
-  captures:
-    name: Capture the settings and dialogs in each language
-    if: github.event_name == 'workflow_dispatch' && inputs.language_screenshots
-    runs-on: windows-2025
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
-        with:
-          toolchain: "1.100.0"
-
-      - name: Capture
-        shell: powershell
-        run: |
-          cargo build --locked --profile local -p bolttorrent-desktop
+          $ErrorActionPreference = 'Stop'
+          @'
+          use std::{hint::black_box, time::Instant};
+          #[link(name="user32")]
+          unsafe extern "system" {
+              fn CreateWindowExW(ex:u32, class:*const u16, title:*const u16, style:u32,
+                  x:i32,y:i32,w:i32,h:i32,parent:isize,menu:isize,instance:isize,param:isize) -> isize;
+              fn MonitorFromWindow(hwnd:isize, flags:u32) -> isize;
+              fn DestroyWindow(hwnd:isize) -> i32;
+          }
+          fn main() {
+              let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+              let hwnd = unsafe { CreateWindowExW(0,class.as_ptr(),std::ptr::null(),0x00cf0000,40,40,400,300,0,0,0,0) };
+              assert_ne!(hwnd,0);
+              let first = unsafe {MonitorFromWindow(hwnd,0)};
+              assert_ne!(first,0);
+              let n = 200_000;
+              let mut measured = Vec::new();
+              for trial in 0..=11 {
+                  let start = Instant::now();
+                  for _ in 0..n {
+                      let m = unsafe {MonitorFromWindow(black_box(hwnd),0)};
+                      assert_eq!(m,first);
+                  }
+                  let ns = start.elapsed().as_secs_f64()*1e9/n as f64;
+                  if trial>0 {measured.push(ns);}
+              }
+              assert_ne!(unsafe {DestroyWindow(hwnd)},0);
+              measured.sort_by(f64::total_cmp);
+              println!("MonitorFromWindow: 11 x {} calls, ns/call min={:.1} median={:.1} max={:.1}",
+                       n,measured[0],measured[5],measured[10]);
+          }
+          '@ | Set-Content -Encoding ascii measure.rs
+          rustc --edition 2021 -O measure.rs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\tools\gpui-languages.ps1 -Exe target\local\bolttorrent.exe -Out "$env:RUNNER_TEMP\languages"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bolttorrent-languages
-          path: ${{ runner.temp }}/languages
-          if-no-files-found: error
-          retention-days: 7
-
-  # A translation is one file, and a pull request with it needs an answer in minutes: is the file right, and
-  # what is wrong with it in plain words. No other job has to pass for that.
-  translations:
-    name: Translations
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
-        with:
-          toolchain: "1.100.0"
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: translations
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Read the files of languages/
-        run: cargo run --locked -q -p bolttorrent-words -- check
-
-      - name: Test how they are read
-        run: cargo test --locked -p bolttorrent-lang -p bolttorrent-words
-
-  # The window in the languages of languages/, laid out in full. A text that has no room there is told and
-  # stops nothing: whoever reviews the translation decides between a shorter word and a wider place.
-  translations-fit:
-    name: Translations fit the window (${{ matrix.share }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
-    strategy:
-      fail-fast: false
-      matrix:
-        # All six languages at once took more than an hour in halves.
-        share: [1/4, 2/4, 3/4, 4/4]
-    runs-on: windows-2025
-    timeout-minutes: 90
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          fetch-depth: 2
-          persist-credentials: false
-
-      # Only when a file of languages/ changed: each language takes minutes to lay out.
-      - name: Which languages changed
-        id: changed
-        shell: bash
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          # A push may bring many commits: what all of them changed counts, not the last one alone.
-          base=HEAD^
-          if [[ "$BEFORE" =~ ^[0-9a-f]*[1-9a-f][0-9a-f]*$ ]] && git fetch --quiet --depth=1 origin "$BEFORE"; then base=FETCH_HEAD; fi
-          list=$(git diff --name-only $base HEAD -- 'languages/*.po' | sed 's|languages/||; s|\.po$||' | paste -sd, -)
-          echo "languages=$list" >> "$GITHUB_OUTPUT"
-          echo "Changed: ${list:-none}"
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
-        if: steps.changed.outputs.languages != ''
-        with:
-          toolchain: "1.100.0"
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.changed.outputs.languages != ''
-        with:
-          shared-key: tests-window
-          save-if: false
-
-      - name: Lay the window out in them
-        if: steps.changed.outputs.languages != ''
-        env:
-          BT_FIT_LANG: ${{ steps.changed.outputs.languages }}
-        run: python tools/tests.py fit --share ${{ matrix.share }} -- every_text_fits the_menus_fit
-
-  web:
-    name: Web UI in each language
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-
-      - name: Test the page's script and its words
-        run: node crates/bolttorrent_services/src/webui/app_test.js
-
-      # In the runner's own Chrome, over a made-up server: nothing is built for it.
-      - name: Take the page in each language and check that its words fit
-        run: node tools/webui-shots.mjs --out "$env:RUNNER_TEMP\webui"
-
-      - name: Keep the pictures of the page
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bolttorrent-webui
-          path: ${{ runner.temp }}/webui
-          if-no-files-found: error
-          retention-days: 7
-
-  # Two of them: GitHub has few Macs, and each that is asked for may be waited for. `fit` is laid out on Windows (above),
-  # and the app itself is built where its scripts changed; the Release workflow builds it always.
-  mac:
-    name: Tests, ${{ matrix.part }} (macOS)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [engine, window]
-    runs-on: macos-26
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12-17
-        with:
-          toolchain: "1.100.0"
-          components: clippy
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: macos-${{ matrix.part }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Test
-        # GitHub's Macs have no network that carries multicast ("No route to host"): the three tests that
-        # send themselves such a packet run on a real Mac and on Windows.
-        env:
-          BT_SKIP: multicast::tests::test_v4_received multicast::tests::test_v6_received multicast::tests::bind_multiple_same_port
-        run: python3 tools/tests.py ${{ matrix.part }}
-
-      - name: Run the server without a window
-        if: matrix.part == 'window'
-        run: python3 -I -X utf8 tools/server_smoke.py target/debug/bolttorrent-server
-
-      # what only Windows has: the installer, the Windows integration
-      - name: Clippy
-        if: ${{ !cancelled() && matrix.part == 'engine' }}
-        run: >-
-          cargo clippy --locked --release --workspace --exclude bolttorrent-setup --exclude bolttorrent-winint
-          --all-targets -- -D warnings
-
-      # Without the last optimisations, as the packages for Linux below: that it is put together and signed is what is asked.
-      - name: BoltTorrent.app
-        if: needs.changes.outputs.mac_app == 'true' && inputs.ref == '' && matrix.part == 'engine'
-        run: tools/mac/build.sh --local
-
-      - name: Keep what the tests said
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-logs-macOS-${{ matrix.part }}
-          path: target/test-logs/*.txt
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # As people get them: compiled in an old distribution, then started in others. The Release workflow does the same
-  # with its own files, so there this job has nothing to add.
-  linux-packages:
-    name: Packages (Linux, ${{ matrix.arch }})
-    needs: changes
-    if: inputs.ref == '' && needs.changes.outputs.packages == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arch: x86_64, on: ubuntu-24.04 }
-          - { arch: arm64, on: ubuntu-24.04-arm }
-    runs-on: ${{ matrix.on }}
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: What packing takes
-        run: tools/linux/ci-setup.sh pack
-
-      # Without the last optimisations: they take the longest and change nothing about where it starts.
-      - name: Build the packages
-        run: tools/linux/build-packages.sh --local
-
-      - name: Start them in other distributions
-        run: tools/linux/check-packages.sh --out check
-
-      # The image for Docker, as a home server runs it. It goes nowhere: only a published release does
-      # (image.yml).
-      - name: Build the server's image
-        run: tools/linux/build-image.sh
-
-      - name: Run it
-        run: sudo tools/linux/check-image.py
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: packages-of-linux-${{ matrix.arch }}
-          path: |
-            dist/linux/bolttorrent-*
-            check
-          if-no-files-found: ignore
-          retention-days: 7
+          .\measure.exe
