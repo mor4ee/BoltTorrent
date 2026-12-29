@@ -1,51 +1,73 @@
-name: Measure Windows monitor lookup
+name: Publish the Windows mixed-DPI test build
 on:
   push:
     branches: [release/mixed-dpi-2.9.3-2]
     paths: ['.github/workflows/ci.yml']
 permissions: {}
 jobs:
-  measure:
+  publish:
     if: github.repository == 'mor4ee/BoltTorrent' && github.actor == 'mor4ee'
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
     steps:
-      - name: Time MonitorFromWindow for a stationary monitor in an optimized native loop
-        shell: pwsh
+      - name: Check both hashes and publish the original ZIP with its source tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: mor4ee/BoltTorrent
+          ZIP: 'BoltTorrent-2.9.3-mixed-dpi.2-windows-x64.zip'
+          TAG: '2.9.3-mixed-dpi.2'
+          SOURCE: '2ab3f12b240b5445b805c208b06b7ecde1ae4573'
+          TITLE: 'BoltTorrent 2.9.3 · Mixed DPI 2 · Windows x64 Portable · Unofficial build / Неофициальная сборка'
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          @'
-          use std::{hint::black_box, time::Instant};
-          #[link(name="user32")]
-          unsafe extern "system" {
-              fn CreateWindowExW(ex:u32, class:*const u16, title:*const u16, style:u32,
-                  x:i32,y:i32,w:i32,h:i32,parent:isize,menu:isize,instance:isize,param:isize) -> isize;
-              fn MonitorFromWindow(hwnd:isize, flags:u32) -> isize;
-              fn DestroyWindow(hwnd:isize) -> i32;
-          }
-          fn main() {
-              let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
-              let hwnd = unsafe { CreateWindowExW(0,class.as_ptr(),std::ptr::null(),0x00cf0000,40,40,400,300,0,0,0,0) };
-              assert_ne!(hwnd,0);
-              let first = unsafe {MonitorFromWindow(hwnd,0)};
-              assert_ne!(first,0);
-              let n = 200_000;
-              let mut measured = Vec::new();
-              for trial in 0..=11 {
-                  let start = Instant::now();
-                  for _ in 0..n {
-                      let m = unsafe {MonitorFromWindow(black_box(hwnd),0)};
-                      assert_eq!(m,first);
-                  }
-                  let ns = start.elapsed().as_secs_f64()*1e9/n as f64;
-                  if trial>0 {measured.push(ns);}
-              }
-              assert_ne!(unsafe {DestroyWindow(hwnd)},0);
-              measured.sort_by(f64::total_cmp);
-              println!("MonitorFromWindow: 11 x {} calls, ns/call min={:.1} median={:.1} max={:.1}",
-                       n,measured[0],measured[5],measured[10]);
-          }
-          '@ | Set-Content -Encoding ascii measure.rs
-          rustc --edition 2021 -O measure.rs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .\measure.exe
+          set -euo pipefail
+          gh api repos/mor4ee/BoltTorrent/actions/runs/52566503329 | jq -e '.conclusion == "success" and .head_sha == "190c93c6d63dc463788dec93a5ab19b2c4a93775"'
+          gh api repos/mor4ee/BoltTorrent/actions/artifacts/18164983797/zip > "$ZIP"
+          echo "6bcd6b9fe09cef8fe4ce2756ae09f09cddef0d66c089dbf1f9e0a5f5c0522176  $ZIP" | sha256sum --check
+          unzip -tq "$ZIP"
+          unzip -p "$ZIP" bolttorrent.exe > check.exe
+          echo "9e0138d40d20ed9158a82863bfcb0951dac32ed643cbe1d9d30b9a9b4f50c7e1  check.exe" | sha256sum --check
+          unzip -p "$ZIP" bolttorrent-data/config.toml | tr -d '\r' | grep -Fxq '# Portable test profile'
+          cat > notes.md <<'END_NOTES'
+          **[Скачать ZIP для Windows x64 · Download portable ZIP (42.8 MiB)](https://github.com/mor4ee/BoltTorrent/releases/download/2.9.3-mixed-dpi.2/BoltTorrent-2.9.3-mixed-dpi.2-windows-x64.zip)**
+
+          > Неофициальная сборка без цифровой подписи. / Unofficial, unsigned build.
+
+          ## Окно сохраняет монитор, положение и размер
+
+          На мониторах с разным масштабом Windows окно BoltTorrent могло вернуться на основной экран после 30 секунд в трее. Первая сборка Mixed DPI исправила выбор монитора, но окно иногда увеличивалось примерно в полтора раза. Вторая сборка создаёт окно сразу на нужном экране и применяет масштаб один раз.
+
+          Проверено вручную на двух мониторах с масштабом 100% и 150% и размещением окна через FancyZones. После возврата из трея сохранились монитор, положение и размер окна. Дополнительная настройка не нужна.
+
+          ### Как запустить отдельно
+
+          1. Закройте BoltTorrent через меню значка в трее. Распакуйте весь ZIP в новую папку.
+          2. Запустите `bolttorrent.exe`. Оставьте `bolttorrent-data` рядом с ним для отдельного профиля. При первом запуске список раздач будет пустым.
+          3. Переместите окно на второй монитор, уберите в трей на минуту и откройте снова. Чтобы вернуться к установленной версии, закройте эту копию и используйте привычный ярлык.
+
+          ## Keep the window on the same monitor at the same position and size
+
+          On Windows displays with different scales, BoltTorrent could reopen on the primary display after 30 seconds in the tray. The first Mixed DPI build restored the correct monitor, but the window could grow by about 50%. This second build creates the window directly on the destination display and applies its scale once.
+
+          Manually verified with two displays at 100% and 150% scaling and a window placed using FancyZones. The monitor, position and size were preserved on restore. No setting is required.
+
+          ### Run with a separate profile
+
+          1. Quit BoltTorrent from the tray and extract the entire ZIP into a new folder.
+          2. Launch `bolttorrent.exe`. Keep `bolttorrent-data` beside it for a separate, initially empty profile.
+          3. Move the window to the second screen, send it to the tray for a minute and reopen it. To switch back, quit this copy and use your usual shortcut.
+
+          ---
+
+          [Upstream base · База](https://github.com/Piwqust/BoltTorrent/commit/6477fce8911521e591f5413beb7a1dc443dc7dca) · [Changes · Изменения](https://github.com/mor4ee/BoltTorrent/compare/6477fce8911521e591f5413beb7a1dc443dc7dca...2ab3f12b240b5445b805c208b06b7ecde1ae4573) · [Windows x64 · 15/15 focused tests](https://github.com/mor4ee/BoltTorrent/actions/runs/52566503329)
+
+          **SHA-256**
+
+          - ZIP — `6bcd6b9fe09cef8fe4ce2756ae09f09cddef0d66c089dbf1f9e0a5f5c0522176`
+          - `bolttorrent.exe` — `9e0138d40d20ed9158a82863bfcb0951dac32ed643cbe1d9d30b9a9b4f50c7e1`
+          END_NOTES
+          gh release create "$TAG" "$ZIP" --target "$SOURCE" --title "$TITLE" --notes-file notes.md --latest
+          gh api "repos/mor4ee/BoltTorrent/releases/tags/$TAG" | jq -e '.draft == false and .assets[0].digest == "sha256:6bcd6b9fe09cef8fe4ce2756ae09f09cddef0d66c089dbf1f9e0a5f5c0522176"'
