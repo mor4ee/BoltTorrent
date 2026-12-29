@@ -1,19 +1,27 @@
-## BoltTorrent · Unofficial Windows fork
+## BoltTorrent 2.9.3 · Windows x64 Portable · Mixed DPI
 
-> **[PR #173](https://github.com/Piwqust/BoltTorrent/pull/173) was merged.** [BoltTorrent 2.9.3](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.3) includes the option to delete the original `.torrent` file after manually adding a download.
->
-> **Автор BoltTorrent принял [наш PR #173](https://github.com/Piwqust/BoltTorrent/pull/173).** Начиная с [официальной версии 2.9.3](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.3) можно автоматически удалять исходный файл `.torrent` после ручного добавления загрузки.
+**[Скачать тестовую сборку · Download test build (ZIP, 42.8 MiB)](https://github.com/mor4ee/BoltTorrent/releases/download/2.9.3-mixed-dpi.1/BoltTorrent-2.9.3-mixed-dpi-windows-x64.zip)**<br>
+[Описание и инструкция · Release notes](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.3-mixed-dpi.1) · [Исходный код сборки · Source](https://github.com/mor4ee/BoltTorrent/tree/2.9.3-mixed-dpi.1) · [14/14 Windows tests](https://github.com/mor4ee/BoltTorrent/actions/runs/52559525250)
 
-**[Download the earlier 2.9.2 build · Скачать прежнюю сборку 2.9.2 (Windows x64, portable ZIP, 41.9 MB)](https://github.com/mor4ee/BoltTorrent/releases/download/2.9.2-manual.1/BoltTorrent-2.9.2-manual-windows-x64.zip)** · [Release notes / О релизе](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.2-manual.1)
+### Возврат окна из трея на нужный монитор
 
-This fork can automatically delete the original `.torrent` file after you manually add a new download. [BoltTorrent 2.9.2](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.2) offers this option only for watch folders. To enable it, go to **Settings → Downloads → When adding → Delete the original .torrent**.
+На мониторах с разным масштабом Windows (например, 100% и 150%) после 30 секунд в трее окно BoltTorrent могло открыться на основном экране вместо второго. В этой сборке при перемещении окна клиент [запрашивает текущий монитор у Windows](https://github.com/mor4ee/BoltTorrent/commit/2503414b275bfee9b07308ea560c886b6443ce74). Дополнительная настройка не нужна.
 
-В этом форке можно автоматически удалять исходный файл `.torrent` и при ручном добавлении загрузки. Включите **Настройки → Загрузки → При добавлении → Удалять исходный файл .torrent**. По умолчанию опция выключена. При отмене, ошибке или добавлении дубликата файл останется на месте.
+**Неофициальная тестовая сборка без цифровой подписи.** Закройте BoltTorrent через меню в трее и распакуйте ZIP в новую папку. Для отдельного профиля оставьте `bolttorrent-data` рядом с `bolttorrent.exe`. Переместите окно на второй монитор, уберите в трей на минуту и проверьте, где оно откроется.
 
-> This build is unsigned. The download buttons below are for the original project.<br>
-> Сборка без цифровой подписи. Кнопки ниже ведут к официальным версиям BoltTorrent.
+### Restore the window on the correct monitor
+
+With different Windows display scales (for example, 100% and 150%), BoltTorrent could reopen on the primary screen after more than 30 seconds in the tray. This build asks Windows which monitor contains the window when you move it. The fix is automatic.
+
+**Unofficial, unsigned test build.** Exit BoltTorrent from the tray and extract the ZIP into a new folder. Keep `bolttorrent-data` beside `bolttorrent.exe` for a separate profile. Move the window to the second screen, send it to the tray for a minute, then check where it reopens.
+
+> Автоудаление исходного `.torrent` после ручного добавления уже есть в [официальной версии 2.9.3](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.3) благодаря [PR #173](https://github.com/Piwqust/BoltTorrent/pull/173).<br>
+> Automatic removal of the original `.torrent` after a manual add shipped in the official 2.9.3 release.<br>
+> [Предыдущая сборка форка · Previous fork build (2.9.2)](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.2-manual.1)
 
 ---
+
+### Оригинальный проект · Upstream BoltTorrent
 
 <div align="center">
 
