@@ -37,7 +37,7 @@ mod back;
 mod record;
 pub(super) use back::{is_same_file, rebuild};
 pub(super) use record::{
-    UNFINISHED, forget_hashed, has_unread, is_whole as is_kept_whole, saved_pieces, side_of as kept_file, write_side,
+    UNFINISHED, forget_hashed, forget_pieces, has_unread, is_whole as is_kept_whole, saved_pieces, side_of as kept_file, write_side,
 };
 
 /// The event of files deleted while their torrent stays begins with this; their number follows.
@@ -236,7 +236,7 @@ impl Plan {
     /// Deletes the files, the download being out of its session. An error: nothing was deleted,
     /// the disk is as it was. Else the record of it, for `Shared::finish_drop`, and why files
     /// stay that do. Blocks, and waits for the user when Windows asks him.
-    fn run(&self, data: &Path, have: &[u8], ask: bool) -> anyhow::Result<(Record, Vec<String>)> {
+    fn run(&self, data: &Path, have: &[u8], ask: bool, pace: &Pace) -> anyhow::Result<(Record, Vec<String>)> {
         let (_, there) = self.look(have)?;
         let mut stamps = Vec::new();
         for (_, path) in &there {
@@ -280,10 +280,7 @@ impl Plan {
         #[cfg(test)]
         tests::reached(&self.seed.info_hash, tests::At::BeforeDelete);
         let paths: Vec<PathBuf> = there.into_iter().map(|(_, path)| path).collect();
-        let kept = match self.mode {
-            RemoveMode::Delete => adding::delete(&paths),
-            RemoveMode::RecycleBin => adding::recycle(&paths, ask),
-        };
+        let kept = pace.delete(&paths, self.mode, ask);
         #[cfg(test)]
         tests::reached(&self.seed.info_hash, tests::At::AfterDelete);
         let kept = kept
@@ -387,6 +384,11 @@ impl Shared {
         );
         self.ensure_not_moving(hash)?;
         self.ensure_drop_over(hash)?;
+        // It is out of its session, which knows what pieces there are.
+        ensure!(
+            !seed.has_no_files(),
+            "No file of this download is chosen, so it stands and none can be deleted alone. Tick a file that is to stay first, or remove the torrent with its files"
+        );
         ensure!(
             !self.held_moves.lock().contains_key(hash)
                 && !journal::path_of(&self.data_dir, hash).try_exists().unwrap_or(true),
@@ -464,8 +466,10 @@ impl Shared {
     /// Files of this download are being deleted now, or a deletion that was cut off waits for
     /// its drive: nothing else may touch its files.
     pub(super) fn ensure_drop_over(&self, hash: &str) -> anyhow::Result<()> {
-        match self.drops.lock().get(hash) {
-            None => Ok(()),
+        let state = self.drops.lock().get(hash).cloned();
+        match state {
+            // Nor while a rename that was cut off has left one with a wrong name.
+            None => self.settle_left_names(hash),
             Some(DropState::Working) => {
                 bail!("Files of this download are being deleted. Wait until that is done")
             }
@@ -545,7 +549,9 @@ impl Shared {
         };
         let data = self.data_dir.clone();
         let pieces = have.clone();
-        let done = tokio::task::spawn_blocking(move || plan.run(&data, &pieces, attended))
+        let working = self.works.begin(What::DeleteFiles, hash, None, Some(plan.files.len()));
+        let pace = working.pace();
+        let done = tokio::task::spawn_blocking(move || plan.run(&data, &pieces, attended, &pace))
             .await
             .map_err(|e| anyhow!("Internal error: {e}"));
 
@@ -713,12 +719,15 @@ impl Shared {
     /// Finishes a deletion of files that was cut off, if there is one for this torrent: before
     /// it goes into its session. Returns whether the list changed. Call with `op_lock` held.
     pub(super) async fn finish_left_drop(&self, hash: &str) -> anyhow::Result<bool> {
+        // The names first: the deletion goes by them.
+        let had_names = self.names_left(hash) || self.names_aside.lock().contains(hash);
+        self.settle_left_names(hash)?;
         if self.drops.lock().get(hash) != Some(&DropState::Left) {
-            return Ok(false);
+            return Ok(had_names);
         }
         let Some(record) = record::read(&self.data_dir, hash)? else {
             self.drops.lock().remove(hash);
-            return Ok(false);
+            return Ok(had_names);
         };
         if record.back {
             let seed = self.seed(hash)?;
@@ -781,7 +790,7 @@ impl Shared {
     /// cut off made.
     pub(super) fn forget_deleted_files(&self, seed: &Seed, files_go: bool) {
         self.forget_parts(seed);
-        let left = self.drops.lock().remove(&seed.info_hash).is_some();
+        let left = self.drops.lock().remove(&seed.info_hash) == Some(DropState::Left);
         if left && let Ok(Some(record)) = record::read(&self.data_dir, &seed.info_hash) {
             record.forget(&self.data_dir);
         }

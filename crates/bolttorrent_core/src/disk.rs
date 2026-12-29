@@ -21,7 +21,7 @@
 use std::{
     any::TypeId,
     borrow::Cow,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs::{File, OpenOptions},
     io::IoSlice,
     path::{Path, PathBuf},
@@ -34,9 +34,9 @@ use std::{
 
 use anyhow::{Context, bail, ensure};
 use librqbit::{
-    KEPT_FOLDER, KeptEnds, ManagedTorrentShared, TorrentMetadata,
+    KEPT_FOLDER, KeptEnds, ManagedTorrentShared, PARTS_FOLDER, TorrentMetadata,
     storage::{
-        BoxStorageFactory, FileStamp, OnDisk, StorageFactory, StorageFactoryExt, TorrentStorage,
+        BoxStorageFactory, FileStamp, OnDisk, Portions, StorageFactory, StorageFactoryExt, TorrentStorage,
         filesystem::{FilesystemStorageFactory, OurFileExt},
     },
 };
@@ -46,6 +46,8 @@ use crate::preflight::{DeletedFile, Metainfo, validate_component};
 
 /// The names of the files: their own, the ending while they are unfinished, renames.
 mod naming;
+/// The folder for parts of files left out.
+mod parts_folder;
 /// Where a file belongs and where it is.
 mod place;
 /// Whether two paths lead to one place.
@@ -53,18 +55,26 @@ mod identity;
 /// Who may read a file that went to another folder.
 #[cfg(windows)]
 mod rights;
+/// The room for a whole file, in portions.
+mod reserve;
 /// What the session reads and writes through.
 mod storage;
+/// Many files renamed at once.
+mod together;
 /// Drives, their room, and renames that never replace.
 mod volume;
 pub(crate) use identity::*;
 pub use naming::*;
+pub(crate) use parts_folder::*;
 use place::Place;
 #[cfg(windows)]
 pub(crate) use rights::take_rights_of_folder;
 #[cfg(all(test, windows))]
 pub(crate) use rights::tests as rights_tests;
+#[cfg(test)]
+pub(crate) use reserve::{ROOM_BACK, SLOW_DRIVES, SlowDrive};
 pub(crate) use storage::*;
+pub(crate) use together::*;
 pub use volume::*;
 
 /// The places of a download's files. Issue #63: a look over all of them that found nothing to do says so
@@ -341,6 +351,18 @@ impl DiskLayout {
         Ok(found)
     }
 
+    /// `find`, for a file that may have been found before: one a rename left with a name nobody would look
+    /// by (`engine/rename.rs`) stays known where it is, as long as it is there.
+    fn find_again(&self, place: &Place) -> anyhow::Result<Option<PathBuf>> {
+        if let Some(at) = place.on_disk().filter(|_| place.kept.is_none() && !place.has_its_name()) {
+            let is_strange = ending_of(&at, &place.full(), &self.endings.lock()).is_none();
+            if is_strange && at.try_exists()? {
+                return Ok(Some(at.into_owned()));
+            }
+        }
+        self.find(place)
+    }
+
     /// Issue #116: the drive the download was on is not mounted, and none of its files is there: they are on
     /// that drive, and what is made now would lie in its place on the system's own. With one of them there the
     /// drives of this computer were only put together another way.
@@ -359,13 +381,16 @@ impl DiskLayout {
     /// when it is under neither. Where it is is noted, as `find` notes it for a read. A drive
     /// that is not connected (or a share that does not answer) is an error, never a file that
     /// is not there: its pieces would be forgotten. With its stamp (issue #72).
-    fn look_on_disk(&self, index: usize) -> anyhow::Result<Option<OnDisk>> {
+    pub(crate) fn look_on_disk(&self, index: usize) -> anyhow::Result<Option<OnDisk>> {
         let mut places = self.places.lock();
         let place = places
             .get_mut(index)
             .and_then(Option::as_mut)
             .context("no such file")?;
-        if let Some(kept) = place.kept.filter(|_| place.apart) {
+        // The folder beside the download is on its own drive: that one away, nothing can be said of either.
+        let is_with = is_beside(place.folder().parent().unwrap_or(place.folder()))
+            && place.folder().ancestors().nth(2).is_some_and(|base| self.folder.starts_with(base));
+        if let Some(kept) = place.kept.filter(|_| place.apart && !is_with) {
             let found = self.find(place)?;
             place.found(found.as_deref());
             let there = found.and_then(|p| std::fs::metadata(p).ok());
@@ -379,7 +404,7 @@ impl DiskLayout {
             "Could not open {}. Is its drive connected?",
             place.folder().display()
         );
-        let found = self.find(place)?;
+        let found = self.find_again(place)?;
         place.found(found.as_deref());
         let Some(path) = found else {
             let full = place.full();
@@ -460,8 +485,8 @@ impl DiskLayout {
         };
         if !known || after_check {
             let dir = path.parent().context("bug: no parent")?;
-            std::fs::create_dir_all(dir)
-                .with_context(|| format!("Could not create {}", dir.display()))?;
+            let made = if place.apart { make_parts_dir(dir) } else { std::fs::create_dir_all(dir) };
+            made.with_context(|| format!("Could not create {}", dir.display()))?;
         }
         // A download always resumes over its own files (`AddTorrentOptions::overwrite`).
         let file = match OpenOptions::new()
@@ -487,7 +512,9 @@ impl DiskLayout {
             if file.metadata()?.len() < kept.stored() {
                 file.set_len(kept.stored())?;
             }
-            hide_kept_folder(place.folder());
+            if !place.apart {
+                hide_kept_folder(place.folder());
+            }
             place.found(Some(&path));
             return Ok(file);
         }
@@ -684,7 +711,7 @@ impl DiskLayout {
             if *current == *wanted {
                 continue;
             }
-            if std::fs::symlink_metadata(&wanted).is_ok() {
+            if !only_case_differs(&current, &wanted) && std::fs::symlink_metadata(&wanted).is_ok() {
                 problems.push(format!(
                     "Could not rename {}: {} already exists",
                     current.display(),

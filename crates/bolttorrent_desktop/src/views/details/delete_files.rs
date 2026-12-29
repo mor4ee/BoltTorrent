@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 
 use crate::views::after::After as _;
+use crate::views::dialogs::rename_files;
 use crate::{
     api::{DeletedFiles, FileDeletion, FileRow, Kind, Priority, StateName, Torrent},
     format::{bytes, count},
@@ -268,6 +269,18 @@ impl DetailsView {
                 }),
             ));
         }
+        // Of a folder; of one file the line above does it, and all of them have their button.
+        if menu.folder
+            && rename_files::can(t)
+            && let Some(path) = menu.path.clone()
+        {
+            card = card.child(item("file-menu-rename-files", rename_files::label()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.close_file_menu(cx);
+                    this.rename_many(path.clone(), cx);
+                },
+            )));
+        }
         if let Some(disk) = menu.disk.clone() {
             card = card.child(item("file-menu-copy", L("Copy path", "Скопировать путь")).on_click(
                 cx.listener(move |this, _, _, cx| {
@@ -315,7 +328,8 @@ impl DetailsView {
         for line in self.check_items(t, &menu.files, menu.folder, p, cx) {
             card = card.child(line);
         }
-        if t.kind == Kind::Intake {
+        // One file at least stays: with none chosen there is nothing to delete beside it.
+        if t.kind == Kind::Intake && !t.no_files {
             let these = self.deletable(Some(&menu.files));
             let unticked = self.deletable(None);
             let all = (unticked.len() > 1 && unticked != these).then(|| {
@@ -414,7 +428,7 @@ impl DetailsView {
                 .on_click(
                     cx.listener(move |this, _, _, cx| this.ask_delete_files(files.clone(), cx)),
                 );
-        Some(self.apply_part(words, div().child(delete), p))
+        Some(self.apply_part(words, 110., div().child(delete), p))
     }
 
     /// Looks at the files on the disk, then asks; yes deletes them.

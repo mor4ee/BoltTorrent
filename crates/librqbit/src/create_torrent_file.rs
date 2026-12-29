@@ -4,6 +4,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Instant;
 
 use anyhow::Context;
 use bencode::{WithRawBytes, bencode_serialize_to_writer};
@@ -18,8 +19,12 @@ use librqbit_core::torrent_metainfo::{
 use librqbit_core::{Id20, Id32};
 use sha1w::ISha1;
 
+use crate::moment::Moment;
 use crate::spawn_utils::BlockingSpawner;
-use crate::storage::{FileStamp, kept::KEPT_FOLDER};
+use crate::storage::{
+    FileStamp,
+    kept::{KEPT_FOLDER, PARTS_FOLDER},
+};
 
 /// How far the hashing of a new torrent got.
 #[derive(Debug, Default)]
@@ -27,6 +32,7 @@ pub struct CreateTorrentProgress {
     done: AtomicU64,
     total: AtomicU64,
     cancel: AtomicBool,
+    moved: Moment,
 }
 
 impl CreateTorrentProgress {
@@ -36,6 +42,11 @@ impl CreateTorrentProgress {
             self.done.load(Ordering::Relaxed),
             self.total.load(Ordering::Relaxed),
         )
+    }
+
+    /// Issue #181: when a block was last hashed.
+    pub fn moved(&self) -> Option<Instant> {
+        self.moved.get()
     }
 
     /// Stops the creation: hashing ends with an error ("cancelled") at the next block.
@@ -124,11 +135,13 @@ fn walk_dir_find_paths(dir: &Path, ignore_dotfiles: bool) -> anyhow::Result<Vec<
     let mut out = Vec::new();
     let walker = walkdir::WalkDir::new(dir)
         .into_iter()
-        // What the engine keeps of deleted files (issue #34) is no file of the user's.
+        // What the engine keeps of deleted files (issue #34) and of files left out (issue #180) is no file of
+        // the user's.
         .filter_entry(|e| {
             e.depth() == 0
                 || !(ignore_dotfiles && is_dotfile(e.file_name())
-                    || e.file_type().is_dir() && e.file_name() == KEPT_FOLDER)
+                    || e.file_type().is_dir()
+                        && (e.file_name() == KEPT_FOLDER || e.file_name() == PARTS_FOLDER))
         });
     for entry in walker {
         let entry = entry.with_context(|| format!("error walking {dir:?}"))?;
@@ -491,6 +504,7 @@ async fn create_torrent_raw<'a>(
                 return Err(CreateTorrentFileChanged(file.path.clone()).into());
             }
             progress.done.fetch_add(size as u64, Ordering::Relaxed);
+            progress.moved.is_now();
         }
         if length != file.len {
             return Err(CreateTorrentFileChanged(file.path.clone()).into());
@@ -935,6 +949,9 @@ mod tests {
         let kept = root.join(crate::KEPT_FOLDER);
         std::fs::create_dir(&kept).unwrap();
         std::fs::write(kept.join("0-1.kept"), b"end").unwrap();
+        let parts = root.join(crate::PARTS_FOLDER).join("0".repeat(40));
+        std::fs::create_dir_all(&parts).unwrap();
+        std::fs::write(parts.join("1.part"), b"end").unwrap();
         assert_eq!(super::walk_dir_find_paths(&root, false).unwrap(), before);
     }
 

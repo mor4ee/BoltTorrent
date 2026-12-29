@@ -56,6 +56,7 @@ use crate::{
         list::{ListOver, ListView},
         mini,
         drop_halves::{DropHalves, Over},
+        disk::DiskView,
         fixes::FixesView,
         palette::PaletteView,
         popout,
@@ -194,6 +195,7 @@ pub struct AppView {
     remove: Entity<RemoveView>,
     add_peers: Entity<AddPeersView>,
     replace_trackers: Entity<crate::views::dialogs::replace_trackers::ReplaceTrackersView>,
+    rename_files: Entity<crate::views::dialogs::rename_files::RenameFilesView>,
     speeds: Entity<crate::views::dialogs::speeds::SpeedsView>,
     settings_file: Entity<crate::views::dialogs::settings_file::SettingsFileView>,
     session_stats: Entity<crate::views::dialogs::session_stats::SessionStatsView>,
@@ -217,6 +219,8 @@ pub struct AppView {
     picker: Entity<LookPicker>,
     /// The list «Что починить» under its badge.
     fixes: Entity<FixesView>,
+    /// The list «Что делает диск» over its line in the status bar.
+    disk: Entity<DiskView>,
     /// Files dragged over the window: the two halves (`views::drop_halves`).
     dropping: DropHalves,
     /// A question before quitting or checking, and the lock over everything.
@@ -299,6 +303,9 @@ impl AppView {
             remove: cx.new(|cx| RemoveView::new(m.clone(), cx)),
             add_peers: cx.new(|cx| AddPeersView::new(m.clone(), cx)),
             speeds: cx.new(|cx| crate::views::dialogs::speeds::SpeedsView::new(m.clone(), cx)),
+            rename_files: cx.new(|cx| {
+                crate::views::dialogs::rename_files::RenameFilesView::new(m.clone(), cx)
+            }),
             replace_trackers: cx.new(|cx| {
                 crate::views::dialogs::replace_trackers::ReplaceTrackersView::new(m.clone(), cx)
             }),
@@ -328,6 +335,7 @@ impl AppView {
             classic: cx.new(|cx| ClassicView::new(m.clone(), d, s, cx)),
             picker: cx.new(|cx| LookPicker::new(m.clone(), cx)),
             fixes: cx.new(|cx| FixesView::new(m.clone(), cx)),
+            disk: cx.new(|cx| DiskView::new(m.clone(), cx)),
             dropping: DropHalves::default(),
             confirm: cx.new(|cx| crate::views::dialogs::confirm::ConfirmView::new(m.clone(), cx)),
             lock: cx.new(|cx| crate::views::dialogs::lock::LockView::new(m.clone(), cx)),
@@ -451,9 +459,10 @@ impl AppView {
         self.remote.update(cx, |v, _| v.leave_window());
         self.plugins.update(cx, |v, cx| v.leave_window(cx));
         let m = self.model.clone();
-        use crate::views::dialogs::{lock::LockView, replace_trackers::ReplaceTrackersView, speeds::SpeedsView};
+        use crate::views::dialogs::{lock::LockView, rename_files::RenameFilesView, replace_trackers::ReplaceTrackersView, speeds::SpeedsView};
         self.add_peers = cx.new(|cx| AddPeersView::new(m.clone(), cx));
         self.replace_trackers = cx.new(|cx| ReplaceTrackersView::new(m.clone(), cx));
+        self.rename_files = cx.new(|cx| RenameFilesView::new(m.clone(), cx));
         self.speeds = cx.new(|cx| SpeedsView::new(m.clone(), cx));
         self.edit = cx.new(|cx| EditView::new(m.clone(), cx));
         self.lock = cx.new(|cx| LockView::new(m.clone(), cx));
@@ -1213,9 +1222,11 @@ impl Render for AppView {
                 |this| this.child(self.details.clone()),
             )
             .child(self.fixes.clone())
+            .child(self.disk.clone())
             .child(self.remove.clone())
             .child(self.add_peers.clone())
             .child(self.replace_trackers.clone())
+            .child(self.rename_files.clone())
             .child(self.session_stats.clone())
             // Under the journal and the settings it opens: closing them comes back to it.
             .child(self.health.clone())

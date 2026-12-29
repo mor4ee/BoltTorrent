@@ -11,6 +11,7 @@ use bitvec::{order::Msb0, slice::BitSlice, vec::BitVec};
 use librqbit_core::lengths::ValidPieceIndex;
 use parking_lot::{Mutex, RwLock};
 use rand::{RngExt, seq::IteratorRandom};
+use tokio::sync::SemaphorePermit;
 use tracing::{debug, info, warn};
 
 use crate::{
@@ -27,7 +28,7 @@ use crate::{
 const MAX_FASTRESUME_CHECKS: usize = 64;
 
 use super::{
-    ManagedTorrentShared, TorrentMetadata,
+    DiskWork, ManagedTorrentShared, TorrentMetadata,
     check_progress::CheckProgress,
     hashed::Mark,
     known_first::{FullCheckWaits, Look, NothingKnown},
@@ -35,6 +36,7 @@ use super::{
     on_disk,
     part_sums::{self, PartSums},
     paused::{TorrentStatePaused, size_chosen_files},
+    reserving,
     stats::{CheckFiles, CheckPhase, CheckStats},
 };
 
@@ -390,6 +392,11 @@ impl TorrentStateInitializing {
         self.progress.stats(&self.metadata.file_infos)
     }
 
+    /// BoltTorrent (issue #181): how far the check is, while it reads.
+    pub(crate) fn disk_work(&self) -> Option<DiskWork> {
+        self.progress.disk_work(&self.metadata.file_infos, self.metadata.lengths().total_length())
+    }
+
     /// BoltTorrent (issue #9): what the check found of each file so far.
     pub fn check_files(&self) -> CheckFiles {
         self.progress.files(&self.metadata.file_infos)
@@ -562,8 +569,14 @@ impl TorrentStateInitializing {
     }
 
     /// `stands`: whether the torrent is paused, asked when every piece is known. Its files are left as they are
-    /// then (issue #115): a check is a question.
-    pub async fn check(&self, stands: impl Fn() -> bool) -> anyhow::Result<TorrentStatePaused> {
+    /// then (issue #115): a check is a question. `chosen_now`: a file may be unchosen while its room is taken
+    /// (issue #176). `slot`: among the checks of the session, if it has one.
+    pub(crate) async fn check(
+        &self,
+        stands: impl Fn() -> bool,
+        chosen_now: impl Fn(usize) -> bool,
+        slot: Option<SemaphorePermit<'_>>,
+    ) -> anyhow::Result<TorrentStatePaused> {
         // A check paused and started again is this same state: it reads every piece again, so
         // it counts from nothing, not on from where it stopped (it went past 100 %).
         self.progress.restart();
@@ -698,7 +711,7 @@ impl TorrentStateInitializing {
         let mut unread = None;
         // Issue #21: the pieces this run takes on trust, hashed before their first upload.
         let mut unverified = None;
-        let mut _slot = None;
+        let mut late_slot = None;
         let mut have_pieces = if on_disk::all_missing(lengths, &missing) {
             info!(
                 id = ?self.shared.id,
@@ -776,7 +789,7 @@ impl TorrentStateInitializing {
                         }
                     }
                     if without_slot {
-                        _slot = Some(
+                        late_slot = Some(
                             session
                                 .concurrent_initialize_semaphore
                                 .clone()
@@ -981,17 +994,45 @@ impl TorrentStateInitializing {
             let lacking = lacking.filter(|(i, f)| !(on_disk[*i] > Some(f.len) && keeps_tail(*i)));
             lacking.map(|(i, _)| i).filter(is_chosen).collect()
         };
-        self.shared
-            .spawner
-            .block_in_place_with_semaphore(|| {
-                let whole = |i: usize| chunk_tracker.may_be_whole(&infos[i]);
-                let chosen = (0..infos.len())
-                    .filter(|_| may_size)
-                    .filter(is_chosen)
-                    .filter(|idx| !waits || !whole(*idx));
-                size_chosen_files(&self.shared, &self.metadata, &*self.files, chosen, Some(&on_disk), keeps_tail);
-            })
+        let whole = |i: usize| chunk_tracker.may_be_whole(&infos[i]);
+        let chosen = (0..infos.len())
+            .filter(|_| may_size)
+            .filter(is_chosen)
+            .filter(|idx| !waits || !whole(*idx));
+        if self.files.reserves() {
+            let chosen: Vec<usize> = chosen.collect();
+            let keeps_tail: Vec<bool> = (0..infos.len()).map(keeps_tail).collect();
+            // The check is over: what each file has, for as long as it takes, and the others have its place.
+            self.progress.claim(lengths, infos, chunk_tracker.get_have_pieces().as_slice());
+            self.progress.set_phase(CheckPhase::Waiting);
+            drop((slot, late_slot));
+            // Whoever removes it meanwhile gives the room back by these (`unchoose`).
+            self.shared.leave_unsized(&chosen);
+            let left = reserving::size_in_portions(
+                &self.shared,
+                &self.metadata,
+                &*self.files,
+                &chosen,
+                Some(&on_disk),
+                |i| keeps_tail[i],
+                // Issue #176: a pause (a removal is one too) or the end of the session does not wait for all of it.
+                || !self.is_pause_requested() && !session.cancellation_token().is_cancelled(),
+                chosen_now,
+            )
             .await;
+            // One unchosen may be chosen again by the time the torrent goes on. In one go: a removal looks at
+            // any moment.
+            let mut waiting = self.shared.left_unsized.lock();
+            waiting.retain(|i| !chosen.contains(i));
+            waiting.extend(left);
+        } else {
+            self.shared
+                .spawner
+                .block_in_place_with_semaphore(|| {
+                    size_chosen_files(&self.shared, &self.metadata, &*self.files, chosen, Some(&on_disk), keeps_tail);
+                })
+                .await;
+        }
         if save_hashed {
             self.shared.save_hashed(&bitv_factory).await;
         }

@@ -1,10 +1,40 @@
 //! `FilesApi` of the demo.
 
+use std::collections::BTreeMap;
+
+use bolttorrent_core::names::{compared, meetings};
+
 use super::*;
+
+impl State {
+    /// All files get these paths, or none does.
+    fn take_names(&mut self, hash: &str, paths: Vec<Vec<String>>) -> anyhow::Result<()> {
+        let t = self.find(hash)?;
+        if t.t.kind == Kind::Air {
+            bail!("Files seeded in Air are never renamed. Air seeds your originals as they are");
+        }
+        let keys: Vec<String> = paths.iter().map(|p| compared(p)).collect();
+        if let Some(met) = meetings(&keys).first() {
+            bail!("The torrent already has a file named \"{}\"", paths[met.second].join("\\"));
+        }
+        let had: Vec<Vec<String>> = t
+            .files
+            .iter_mut()
+            .zip(&paths)
+            .map(|(f, new)| std::mem::replace(&mut f.path, new.clone()))
+            .collect();
+        let own = self.own_names.entry(hash.to_owned()).or_insert(had);
+        if *own == paths {
+            self.own_names.remove(hash);
+        }
+        self.emit();
+        Ok(())
+    }
+}
 
 impl FilesApi for DemoCalls {
     fn rows(&self, hash: &str) -> Call<Vec<FileRow>> {
-        self.now(|s| s.files(hash))
+        Self::held(self.now(|s| s.files(hash)))
     }
 
     fn haves(&self, hash: &str) -> Call<Haves> {
@@ -12,7 +42,7 @@ impl FilesApi for DemoCalls {
     }
 
     fn set_files(&self, hash: &str, files: Vec<u32>) -> Call<()> {
-        self.now(|s| s.set_files(hash, files))
+        Self::held(self.now(|s| s.set_files(hash, files)))
     }
 
     fn set_file_priority(&self, hash: &str, indices: Vec<u32>, priority: Priority) -> Call<()> {
@@ -86,18 +116,46 @@ impl FilesApi for DemoCalls {
             if moved == 0 {
                 bail!("No such file or folder in the torrent");
             }
-            let mut seen = HashSet::new();
-            for p in &paths {
-                if !seen.insert(p.join("\\").to_lowercase()) {
-                    bail!("The torrent already has a file named \"{}\"", p.join("\\"));
+            s.take_names(hash, paths)
+        })
+    }
+
+    fn rename_files(&self, hash: &str, names: BTreeMap<u32, String>) -> Call<()> {
+        self.now(|s| {
+            #[cfg(test)]
+            if REFUSE_RENAMES.get() {
+                bail!("\"a.mkv\" cannot be renamed");
+            }
+            // The torrent's own names are allowed whatever they are, as in the engine.
+            let own = s.own_names.get(hash).cloned().unwrap_or_default();
+            let t = s.find(hash)?;
+            let mut paths: Vec<Vec<String>> = t.files.iter().map(|f| f.path.clone()).collect();
+            for (index, name) in names {
+                let Some(old) = paths.get_mut(index as usize).and_then(|p| p.last_mut()) else {
+                    bail!("No such file in the torrent");
+                };
+                let is_own = own.get(index as usize).and_then(|p| p.last()) == Some(&name);
+                let name = if is_own { &name[..] } else { name.trim() };
+                if *old != name {
+                    if !is_own {
+                        bolttorrent_core::disk::validate_file_name(name)?;
+                    }
+                    *old = name.to_owned();
                 }
             }
-            for (f, p) in t.files.iter_mut().zip(paths) {
-                f.path = p;
-            }
-            s.emit();
-            Ok(())
+            s.take_names(hash, paths)
         })
+    }
+
+    fn restore_names(&self, hash: &str) -> Call<()> {
+        self.now(|s| match s.own_names.get(hash).cloned() {
+            Some(paths) => s.take_names(hash, paths),
+            None => Ok(()),
+        })
+    }
+
+    fn has_new_names(&self, hash: &str) -> Call<bool> {
+        self.now(|s| Ok(s.own_names.contains_key(hash)))
     }
 
     /// Its files are made up. For the pictures of a page, `BT_DEMO_FILES` names a folder of real ones, each with the
@@ -116,8 +174,15 @@ impl FilesApi for DemoCalls {
         })
     }
 
-    fn open_in_player(&self, _hash: &str, _file_index: Option<u32>) -> Call<()> {
-        ready(Ok(()))
+    /// No player opens; a download that stands is started, as the engine starts it.
+    fn open_in_player(&self, hash: &str, _file_index: Option<u32>) -> Call<()> {
+        self.now(|s| {
+            let t = &s.find(hash)?.t;
+            if t.kind == Kind::Intake && t.state == StateName::Paused && !t.finished {
+                s.set_paused(hash, false)?;
+            }
+            Ok(())
+        })
     }
 
     fn move_storage(&self, hash: &str, folder: String) -> Call<()> {

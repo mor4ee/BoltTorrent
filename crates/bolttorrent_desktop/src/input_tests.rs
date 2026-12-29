@@ -41,6 +41,8 @@ mod classic;
 /// The polish of Classic: rows of each density, the filter line, qBittorrent's keys, the menus.
 mod polish_classic;
 mod details;
+/// Issue #181: what the disk is doing.
+mod disk;
 /// Issue #67: torrents of qBittorrent follow their category and Settings.
 mod follow_category;
 /// Round 13: the chart's marks, Classic's empty pane and toasts, Settings' two groups.
@@ -61,6 +63,13 @@ mod log;
 mod miles;
 /// Issue #16: the page of a qBittorrent on another computer.
 mod remote;
+/// Issue #170: the files of a season renamed at once.
+mod rename_files;
+/// The same over the real engine and real files.
+mod parts_real;
+mod rename_real;
+/// And over an open session that seeds and downloads meanwhile.
+mod rename_open;
 /// Issue #60: the ready-made speeds of the menus.
 mod speeds;
 /// Round 44: the speed menu as sliders.

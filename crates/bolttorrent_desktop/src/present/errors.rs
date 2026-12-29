@@ -456,6 +456,10 @@ fn part_text(s: &str) -> Option<String> {
             "В имени не может быть управляющих символов",
         ),
         (
+            "BoltTorrent keeps files of its own under this name. Choose another one",
+            "Под таким именем BoltTorrent хранит свои файлы. Выберите другое",
+        ),
+        (
             "A name cannot end with a dot or a space",
             "Имя не может кончаться точкой или пробелом",
         ),
@@ -528,6 +532,10 @@ fn part_text(s: &str) -> Option<String> {
         ),
         ("Torrent is not running", "Раздача не запущена"),
         ("Torrent is still being checked", "Раздача ещё проверяется"),
+        (
+            "Disk space for the download is being reserved. It plays once that is done",
+            "Загрузка занимает место на диске. Когда закончит, её можно будет смотреть",
+        ),
         ("Torrent is in an error state", "У раздачи ошибка"),
         ("Torrent metadata unavailable", "Нет данных торрента"),
         (

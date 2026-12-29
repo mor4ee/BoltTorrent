@@ -230,6 +230,37 @@ impl Shared {
         Ok(None)
     }
 
+    /// See `Engine::brought_by`. By any name an unfinished file may have too; where the files of a
+    /// torrent are not known, everything in its folder counts as its.
+    pub(super) fn brought_by(&self, path: &Path) -> anyhow::Result<Option<String>> {
+        let key = path_key(path)?;
+        let key_of = |p: &Path| path_key(p).unwrap_or_else(|_| normalize_path_case(p.as_os_str()));
+        for (file, name) in self.directs.files() {
+            if key_of(&file).starts_with(&key) {
+                return Ok(Some(name));
+            }
+        }
+        let moving = self.moving.lock().clone();
+        let seeds: Vec<Seed> = self.store.lock().seeds.to_vec();
+        for seed in &seeds {
+            let split = seed.split.as_ref().map(|s| &s.folder);
+            let folders = std::iter::once(&seed.folder).chain(split).chain(moving.get(&seed.info_hash));
+            for folder in folders {
+                let root = key_of(folder);
+                if !key.starts_with(&root) && !root.starts_with(&key) {
+                    continue;
+                }
+                let meta = self
+                    .metainfo(&seed.info_hash)
+                    .or_else(|_| read_seed_metainfo(seed).map(|(_, meta)| Arc::new(meta)));
+                if meta.map_or(true, |meta| download_names(&root, &meta).any(|p| p.starts_with(&key))) {
+                    return Ok(Some(seed.shown_name().to_owned()));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// The first of `part` (some files of a download, in `folder`) that Air or another download
     /// of the list has as well, with its name: issue #34 deletes no file from under a torrent.
     pub(super) fn used_elsewhere(
@@ -323,6 +354,66 @@ impl Shared {
             free.extend(places.iter().filter(|p| all_free || is_free(folder, &[p])).map(|(i, _)| *i));
         }
         free
+    }
+
+    /// Which of `paths` another torrent than `hash` has in the list, Air's included, by any name it may give
+    /// its files. What cannot be told counts as another's. Asks the disk.
+    pub(super) fn taken_by_others(&self, hash: &str, paths: &[PathBuf]) -> HashSet<PathBuf> {
+        let mut taken = HashSet::new();
+        let mut keys: HashMap<PathBuf, &PathBuf> = HashMap::new();
+        for path in paths {
+            match path_key(path) {
+                Ok(key) => {
+                    keys.insert(key, path);
+                }
+                Err(_) => {
+                    taken.insert(path.clone());
+                }
+            }
+        }
+        if keys.is_empty() {
+            return taken;
+        }
+        let moving = self.moving.lock().clone();
+        let others: Vec<Seed> =
+            self.store.lock().seeds.iter().filter(|s| s.info_hash != hash).cloned().collect();
+        let mut roots: HashMap<PathBuf, Option<PathBuf>> = HashMap::new();
+        for seed in &others {
+            let moves_to = moving.get(&seed.info_hash);
+            let mut root = |folder: &PathBuf| {
+                // A folder that cannot be asked for holds none of them: they are there.
+                roots.entry(folder.clone()).or_insert_with(|| path_key(folder).ok()).clone()
+            };
+            let folders: Vec<PathBuf> = std::iter::once(&seed.folder)
+                .chain(seed.split.as_ref().map(|s| &s.folder))
+                .chain(moves_to)
+                .filter_map(&mut root)
+                .filter(|root| keys.keys().any(|key| key.starts_with(root)))
+                .collect();
+            if folders.is_empty() {
+                continue;
+            }
+            let names = self
+                .metainfo(&seed.info_hash)
+                .or_else(|_| read_seed_metainfo(seed).map(|(_, meta)| Arc::new(meta)))
+                .and_then(|meta| {
+                    let mut names = names_of_seed(seed, &meta)?;
+                    if let Some(root) = moves_to.and_then(&mut root) {
+                        names.extend(download_names(&root, &meta));
+                    }
+                    Ok(names)
+                });
+            match names {
+                Ok(names) => taken.extend(names.iter().filter_map(|n| keys.get(n)).map(|p| (*p).clone())),
+                // Its files are not known: everything in its folders counts as its.
+                Err(_) => taken.extend(
+                    keys.iter()
+                        .filter(|(key, _)| folders.iter().any(|root| key.starts_with(root)))
+                        .map(|(_, path)| (*path).clone()),
+                ),
+            }
+        }
+        taken
     }
 
     pub(super) fn air_files(&self) -> Arc<Owned> {
@@ -439,7 +530,7 @@ impl Shared {
             return Ok(());
         }
         let wanted: HashSet<_> = download_names(&path_key(folder)?, meta).collect();
-        for (old, info) in deleting {
+        for placing::Going { folder: old, meta: info, .. } in deleting {
             if download_names(&path_key(&old)?, &info).any(|p| wanted.contains(&p)) {
                 return Err(MoveBusy(format!(
                     "The files of \"{}\" in this folder are still being deleted. Try again when that is done",
@@ -681,6 +772,57 @@ fn split_names<'a>(
             crate::disk::names_of(&root.join(f.path.iter().collect::<PathBuf>()), &meta.endings)
         })
         .map(|p| normalize_path_case(p.as_os_str()))
+}
+
+/// No download is saved in a folder with parts of others (issue #180), however it is written.
+pub(super) fn ensure_not_parts(base: &Path) -> anyhow::Result<()> {
+    let is_parts = |path: &Path| {
+        // `.bolttorrent` may be a folder of the person's own on the way. A short name is asked of the drive.
+        path.components().any(|part| part.as_os_str().to_str().is_some_and(crate::disk::is_parts_name))
+    };
+    ensure!(
+        !is_parts(&std::path::absolute(base)?) && !is_parts(&path_key(base)?),
+        "BoltTorrent keeps files of its own in {}. Choose another folder",
+        base.display()
+    );
+    Ok(())
+}
+
+impl Shared {
+    /// The files of `meta` in `folder`, for a download saved in `base`, are not where the parts of others are: neither
+    /// beside a download, nor in a folder the person chose for them. For a place that is new; what a download in the
+    /// list has already is not judged.
+    pub(super) fn ensure_off_parts(&self, base: &Path, folder: &Path, meta: &Metainfo) -> anyhow::Result<()> {
+        let chosen: HashSet<PathBuf> = {
+            let store = self.store.lock();
+            let of_seeds = store.seeds.iter().filter_map(|s| s.parts.as_ref()).map(|p| &p.folder);
+            let all = of_seeds.chain(&store.settings.parts_folder);
+            all.filter(|f| !crate::disk::is_beside(f)).cloned().collect()
+        };
+        off_workers(|| {
+            ensure_not_parts(base)?;
+            if chosen.is_empty() {
+                return Ok(());
+            }
+            let root = path_key(folder)?;
+            let names: Vec<PathBuf> = download_names(&root, meta).collect();
+            for parts in chosen {
+                // A drive that is away has nothing of it.
+                let Ok(key) = path_key(&parts) else { continue };
+                let is_in = |name: &PathBuf| {
+                    let of = name.strip_prefix(&key).ok().and_then(|rest| rest.components().next());
+                    of.and_then(|c| c.as_os_str().to_str())
+                        .is_some_and(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()))
+                };
+                ensure!(
+                    !names.iter().any(is_in),
+                    "BoltTorrent keeps files of its own in {}. Choose another folder",
+                    parts.display()
+                );
+            }
+            Ok(())
+        })
+    }
 }
 
 pub(super) fn check_output_paths(folder: &Path, meta: &Metainfo) -> anyhow::Result<()> {

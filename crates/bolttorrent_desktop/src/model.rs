@@ -70,7 +70,7 @@ use tabs::ListState;
 use types::{PerKind, cleared_text, power_message};
 pub use types::{
     Brush, DetailsTab, Filter, Gate, LikeFrom, NewFeed, Order, PaneTab, RaisePanel, SettingsFile,
-    SettingsSection, SortKey, SpeedAsk, SpeedList, Toast, ToastAction, ToastRun, ToastTone, UiEvent, ViewMode, failed_text,
+    RenameFiles, SettingsSection, SortKey, SpeedAsk, SpeedList, Toast, ToastAction, ToastRun, ToastTone, UiEvent, ViewMode, failed_text,
 };
 pub use start::{OpensWith, StartOptions};
 pub use settings::{Lane, Saving};
@@ -98,6 +98,8 @@ pub struct AppModel {
     pub updates: UpdatesState,
     /// Bumped when feeds or their items change: the RSS window reloads them.
     pub rss_rev: u64,
+    /// The torrent that was asked about last, and whether its files have other names than it gives them (issue #170).
+    pub other_names: Option<(String, bool)>,
     /// A remote server is saved: Tablo's bar shows the way to it.
     pub remote_saved: bool,
     folders: FoldersSeen,
@@ -113,6 +115,8 @@ pub struct AppModel {
     pub adding: Adding,
     /// The list «Что починить».
     pub fixes: FixesList,
+    /// What the disk is doing (issue #181).
+    pub disk: crate::views::disk::DiskWatch,
     pub toaster: Toaster,
     ranks: RanksState,
     /// The main window is on screen (not hidden in the tray, minimized or covered): the views'
@@ -158,6 +162,7 @@ impl AppModel {
             app: None,
             saves: Default::default(),
             rss_rev: 0,
+            other_names: None,
             opens: Default::default(),
             mode: start.mode.or(prefs.last.tab).unwrap_or(Kind::Intake),
             stats_open: false,
@@ -168,6 +173,7 @@ impl AppModel {
             dialogs: Default::default(),
             remote_saved,
             fixes: Default::default(),
+            disk: crate::views::disk::DiskWatch::new(cx),
             low: false,
             toaster: Default::default(),
             awards: Default::default(),
@@ -190,6 +196,7 @@ impl AppModel {
         // Whatever changes the tab or the selection tells the model's watchers.
         cx.observe_self(Self::note_open).detach();
         m.connect(cx);
+        m.watch_disk(cx);
         m
     }
 
@@ -432,7 +439,15 @@ impl AppModel {
                     self.dismiss(id, cx);
                 }
                 self.tell_parts_gone(&s, cx);
+                let renaming = self.dialogs.rename_files.is_some();
                 self.drop_missing_targets(&s);
+                if renaming && self.dialogs.rename_files.is_none() {
+                    let text = L(
+                        "The torrent whose files you were renaming was removed",
+                        "Раздачу, файлы которой вы переименовывали, убрали",
+                    );
+                    self.say(text.to_owned(), ToastTone::Info, cx);
+                }
                 let was = self.merged();
                 if let Some(old) = self.snap.as_deref() {
                     self.ranks.waiting.extend(crate::miles::grown(old, &s));
@@ -513,6 +528,9 @@ impl AppModel {
         }
         if self.dialogs.add_peers_for.as_ref().is_some_and(|h| !here(h)) {
             self.dialogs.add_peers_for = None;
+        }
+        if self.dialogs.rename_files.as_ref().is_some_and(|r| !here(&r.hash)) {
+            self.dialogs.rename_files = None;
         }
         if !self.list.picked.is_empty()
             || self.dialogs.removing.is_some()
@@ -596,6 +614,12 @@ impl AppModel {
                 let list = std::mem::take(&mut self.awards.states);
                 self.set_achievements(list, cx);
                 self.tell_grown(cx);
+                // Nothing was asked meanwhile.
+                self.watch_disk(cx);
+                cx.notify();
+            } else if !self.disk.places.is_empty() {
+                // Nobody asks from now on, and a details window of its own would go on saying them.
+                self.disk.places = Default::default();
                 cx.notify();
             }
         }

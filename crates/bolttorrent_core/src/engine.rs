@@ -28,7 +28,6 @@ use std::{
 use anyhow::{Context, anyhow, bail, ensure};
 use bytes::Bytes;
 use futures::future::BoxFuture;
-pub use librqbit::FileStream;
 use librqbit::{
     AddTorrent, AddTorrentOptions, CreateTorrentOptions, CreateTorrentProgress, DhtSessionConfig,
     Id20, IpRanges, Magnet, ManagedTorrent, ManagedTorrentState, Session, SessionOptions,
@@ -120,6 +119,7 @@ mod attach;
 mod direct;
 /// A torrent off the list.
 mod remove;
+mod rename;
 
 mod bins;
 /// A torrent just removed from the list, brought back.
@@ -131,8 +131,10 @@ mod carry;
 mod batch;
 
 // What a torrent has.
-/// Its .torrent file, its magnet link, its files as streams.
+/// Its .torrent file and its magnet link.
 mod info;
+/// What a player reads of a torrent, and a download started for it.
+mod play;
 /// Its files, and which of them a download fetches.
 mod file_list;
 /// Its trackers.
@@ -169,6 +171,10 @@ mod more_peers;
 mod relocate;
 /// Files of a torrent deleted from the disk while it stays (issue #34).
 mod drop_files;
+/// Issue #181: what is done with the disk now, and what waits.
+mod disk_jobs;
+/// How far each piece of that work is.
+mod pace;
 
 // What a check found.
 /// A check, file by file (issue #9).
@@ -188,6 +194,10 @@ mod names_tests;
 mod port_tests;
 #[cfg(test)]
 mod rest_tests;
+#[cfg(test)]
+mod reserving_tests;
+#[cfg(test)]
+mod unchosen_tests;
 
 pub use supervisor::RestartHold;
 pub use options::{EngineOptions, validate_proxy};
@@ -203,6 +213,7 @@ pub use batch::{Batch, TorrentMeta};
 pub use program_values::ProgramValues;
 mod parts;
 pub use paths::InUse;
+pub use play::FileStream;
 pub use drop_files::{DeletedFiles, FileDeletion};
 pub use trust::{CompleteFile, CompleteReport};
 pub(crate) use journal_api::tell_event;
@@ -222,6 +233,7 @@ use limits_api::{
 use paths::{normalize_path_case, path_key};
 use qb_disk::piece_order;
 use moves::waiting::PendingMove;
+use pace::{Pace, What};
 use trust::upload_failure_text;
 use crate::task::off_workers;
 
@@ -381,7 +393,7 @@ struct Shared {
     /// Somebody looks at the torrents (`Engine::set_watched`).
     watched: AtomicBool,
     peer_detail_samples: Mutex<HashMap<(Id20, String), PeerTrafficSample>>,
-    creating: Mutex<Option<Arc<CreateTorrentProgress>>>,
+    creating: Mutex<Option<create::Creating>>,
     seed_errors: Mutex<HashMap<String, String>>,
     /// The downloads that stopped for a reason that passes by itself. Taken last, for a moment.
     passing: passing::Passing,
@@ -397,19 +409,27 @@ struct Shared {
     verifying: Mutex<HashMap<String, Arc<relocate::Verifying>>>,
     /// Downloads whose interrupted move could not be recovered, with the reason. They are in
     /// `moving` too, and wait for the user (`moves.rs`).
-    held_moves: Mutex<HashMap<String, String>>,
+    held_moves: Mutex<HashMap<String, moves::HeldMove>>,
     /// Air's files while a session restores its downloads (`remember_air_files`).
     air_files: Mutex<Option<Arc<paths::Owned>>>,
     /// Removed downloads whose files are being deleted, with their folder: their names stay
     /// taken until that is over (`placing.rs`).
-    deleting: Mutex<HashMap<String, (PathBuf, Arc<Metainfo>)>>,
+    deleting: Mutex<HashMap<String, placing::Going>>,
     /// Downloads whose files are being deleted from the disk, or whose deletion was cut off and
     /// waits for its drive (issue #34, `drop_files.rs`).
     drops: Mutex<HashMap<String, drop_files::DropState>>,
+    /// The downloads with a record of a rename on the disk (`rename.rs`): one under way, or one that
+    /// left a file without its name.
+    left_names: Mutex<HashSet<String>>,
+    names_looks: Mutex<HashMap<String, rename::NamesLook>>,
+    /// The downloads, in the list or not, with a record of a rename that was set aside (`rename/aside.rs`).
+    names_aside: Mutex<HashSet<String>>,
     /// Interrupted moves with files to copy back, started by the next tick.
     recoveries: Mutex<Vec<moves::journal::Unfinished>>,
     /// How far each of them is, and the just finished ones waiting for their turn to move.
-    move_shares: Mutex<HashMap<String, Arc<moves::MoveShare>>>,
+    move_shares: Mutex<HashMap<String, Arc<Pace>>>,
+    /// Work with files that nothing else here tells of (issue #181).
+    works: pace::Works,
     /// Moves release op_lock for slow copies. Shutdown still needs their commit or rollback.
     moves_in_flight: tokio::sync::RwLock<()>,
     /// Finished downloads waiting to be moved to `move_completed_to`, oldest first. One worker
@@ -420,8 +440,8 @@ struct Shared {
     follow_worker: AtomicBool,
     /// `Engine::hold_new_moves`.
     moves_held: AtomicBool,
-    /// The downloads the worker took from `pending_moves` and has not finished with.
-    moving_soon: Mutex<HashSet<String>>,
+    /// The downloads the worker took from `pending_moves` and has not finished with, in their order.
+    moving_soon: Mutex<Vec<String>>,
     /// The loaded blocklist and where it came from.
     blocklist: Mutex<Option<(String, Arc<IpRanges>)>>,
     /// Told when saved options name another list, or none (`blocklist.rs`).
@@ -624,14 +644,18 @@ impl Engine {
             air_files: Mutex::new(None),
             deleting: Mutex::new(HashMap::new()),
             drops: Mutex::new(HashMap::new()),
+            left_names: Mutex::default(),
+            names_looks: Mutex::default(),
+            names_aside: Mutex::default(),
             recoveries: Mutex::new(Vec::new()),
             move_shares: Mutex::new(HashMap::new()),
+            works: Default::default(),
             moves_in_flight: tokio::sync::RwLock::new(()),
             pending_moves: Mutex::new(VecDeque::new()),
             move_worker: AtomicBool::new(false),
             follow_worker: AtomicBool::new(false),
             moves_held: AtomicBool::new(false),
-            moving_soon: Mutex::new(HashSet::new()),
+            moving_soon: Mutex::new(Vec::new()),
             blocklist: Mutex::new(None),
             blocklist_changed: tokio::sync::Notify::new(),
             options_lock: tokio::sync::Mutex::new(()),
@@ -650,8 +674,9 @@ impl Engine {
             directs,
             parts: Default::default(),
         });
-        undo::sweep(&shared.data_dir, |hash| shared.seed(hash).is_ok());
+        undo::sweep(&shared.data_dir, |hash| shared.seed(hash).is_ok(), |parts| shared.parts_folder_over(parts));
         // Nothing else runs yet: this thread waits for the disk itself.
+        shared.recover_renames();
         futures::executor::block_on(tokio::task::unconstrained(shared.recover_drops()));
         shared.recover_parts();
         for recovery in moves::journal::recover_all(&shared) {

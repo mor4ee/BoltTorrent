@@ -130,7 +130,7 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
   --open <what>              details | gate | settings | logs | rss | search | create |
                              addpeers | remove | palette | keys | mini | stats | look |
                              stats-window | details-window | links | edit | limits | speeds |
-                             speed | events | achievements | sessionstats | plugins | fixes | health | space |
+                             speed | events | achievements | sessionstats | plugins | fixes | disk | health | space |
                              month | updates | remote | exportsettings | importsettings |
                              several | share | news | whatsnew | gate-window |
                              several-window | links-window
@@ -152,7 +152,7 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
   --rename <path>=<name>[|…] names given in the add dialog's file list; =?<name> leaves it in
                              its box, =!<name> as after Enter there (for pictures)
   --bulk <n>                 pick n rows
-  --toast countdown|error|info|achievement|all   show these toasts at start (for pictures)
+  --toast countdown|error|info|achievement|renamed|all   show these toasts at start (for pictures)
   --stats-period 1d|7d|30d|12m|all   the period Statistics opens on
   --stats-flow all|sent|received     what Statistics tells of
   --stats-hover <col>[,<wd>,<h>]     Statistics as if the pointer were on a column of the chart
@@ -163,6 +163,9 @@ pub const HELP: &str = "bolttorrent: BoltTorrent's window on GPUI + GPUI Kit
              plain           no VPN and no Air: what most people see
              unreached       plain with what Settings can help with: a busy port, nobody gets in
              few             four seeds whose long names differ only at the end
+             moves           one torrent moves to another drive, three wait
+             movestands      the same, and nothing has moved for four minutes
+             season          a season to be renamed, and recordings on two discs
              again           two finished downloads, one refused by its trackers for hours
              full            hardly any room on a disk («Free up space»)
              queue           two downloads at a time and five waiting for their turn
@@ -308,7 +311,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 )
             }
             "--open" => {
-                const OPEN: [&str; 48] = [
+                const OPEN: [&str; 50] = [
                     // What a newer version brings (`--update`), and what this one did.
                     "news",
                     "whatsnew",
@@ -327,6 +330,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                     "updates",
                     // The list «Что починить» (round 14).
                     "fixes",
+                    // The list «Что делает диск» (issue #181).
+                    "disk",
                     // The lock, the question before quitting, the log's Peers page.
                     "lock",
                     // The lock after somebody asked to quit (issue #161).
@@ -345,6 +350,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                     "addpeers",
                     // «Заменить адрес трекера» for the torrent picked (issue #28).
                     "replacetrackers",
+                    // "Rename files" of the torrent picked (issue #170).
+                    "renamefiles",
                     // The settings into a file and out of one (issue #37; `--src`: the file).
                     "exportsettings",
                     "importsettings",
@@ -448,11 +455,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.start.indexers_none = true;
             }
             "--toast" => {
-                const TOASTS: [&str; 7] =
-                    ["countdown", "error", "info", "achievement", "rank", "parts", "all"];
-                let v = value("countdown, error, info, achievement, rank, parts, or all")?;
+                const TOASTS: [&str; 8] =
+                    ["countdown", "error", "info", "achievement", "rank", "parts", "renamed", "all"];
+                let v = value("countdown, error, info, achievement, rank, parts, renamed, or all")?;
                 if !TOASTS.contains(&v.as_str()) {
-                    return Err(bad(&key, "countdown, error, info, achievement, rank, parts, or all"));
+                    return Err(bad(&key, "countdown, error, info, achievement, rank, parts, renamed, or all"));
                 }
                 out.start.toast = Some(v);
             }

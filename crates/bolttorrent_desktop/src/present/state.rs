@@ -44,6 +44,7 @@ pub fn state_word(t: &Torrent) -> &'static str {
         StateName::Seeding => L("sharing", "отдаёт"),
         StateName::Checking if t.check_waits() => L("waiting for check", "ждёт проверки"),
         StateName::Checking => L("checking", "проверка"),
+        StateName::Reserving => L("reserving disk space", "занимает место на диске"),
         StateName::Moving => L("moving files", "перенос файлов"),
         StateName::Downloading => L("downloading", "качается"),
         StateName::Queued => L("queued", "в очереди"),
@@ -325,7 +326,7 @@ pub fn all_done_in<'a>(list: impl IntoIterator<Item = &'a Torrent>) -> Option<u6
                 rate += u128::from(t.down_bps);
                 slowest = slowest.max(t.eta_secs.filter(|_| t.down_bps > 0).unwrap_or(0));
             }
-            StateName::Queued => {}
+            StateName::Queued | StateName::Reserving => {}
             _ => continue,
         }
         left += u128::from(t.selected_bytes.saturating_sub(t.progress_bytes));
@@ -356,6 +357,61 @@ pub fn check_aside(t: &Torrent) -> Option<(&'static str, &'static str)> {
     } else {
         None
     }
+}
+
+/// Issue #181: the place of a torrent among those that wait for the disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// From 1.
+    pub n: u32,
+    /// In the line of checks; else in that of moves.
+    pub check: bool,
+    /// The drive it goes to, where that has a short name.
+    pub to: String,
+}
+
+impl Place {
+    /// "3rd in the line of checks", "to E:, 2nd in line".
+    pub fn words(&self) -> String {
+        let (n, nth) = (self.n, ordinal(self.n));
+        match (self.check, &self.to) {
+            (true, _) => Lf!("{nth} in the line of checks", "{n}-я в очереди проверок"),
+            (false, disk) if disk.is_empty() => Lf!("move is {nth} in line", "перенос, {n}-я в очереди"),
+            (false, disk) => Lf!("to {disk}, {nth} in line", "на {disk}, {n}-я в очереди"),
+        }
+    }
+}
+
+impl Place {
+    /// The same in a narrow column: "Check, 3rd", "To E:, 2nd".
+    pub fn short(&self) -> String {
+        let (n, nth) = (self.n, ordinal(self.n));
+        match (self.check, &self.to) {
+            (true, _) => Lf!("Check, {nth}", "Проверка, {n}-я"),
+            (false, disk) if disk.is_empty() => Lf!("Move, {nth}", "Перенос, {n}-я"),
+            (false, disk) => Lf!("To {disk}, {nth}", "На {disk}, {n}-я"),
+        }
+    }
+
+    /// Its torrent waits as `Place` says: the engine's list may be a moment older than the state.
+    pub fn holds(&self, t: &Torrent) -> bool {
+        match self.check {
+            true => t.asked.is_none() && t.check_waits(),
+            false => t.state != StateName::Error && !t.state.on_files(),
+        }
+    }
+}
+
+/// `check_aside` with the place in the line where that is known.
+pub fn check_aside_at(t: &Torrent, place: Option<&Place>) -> Option<(&'static str, String)> {
+    let (word, what) = check_aside(t)?;
+    let place = place.filter(|p| p.check && p.holds(t));
+    Some((word, place.map_or_else(|| what.to_owned(), Place::words)))
+}
+
+/// The place in the line of moves: it goes on as it is until then, so this stands beside its state.
+pub fn move_aside(t: &Torrent, place: Option<&Place>) -> Option<String> {
+    place.filter(|p| !p.check && p.holds(t)).map(Place::words)
 }
 
 /// Issue #9: what the check of the files reads now, as the details say it: the word, then the
@@ -432,6 +488,10 @@ pub fn line(t: &Torrent, queue_no: Option<u32>, left: TimeLeft) -> String {
                 "проверка на паузе · начнётся заново",
             )
             .to_owned();
+        }
+        StateName::Reserving => {
+            let p = percent(t.check_fraction.unwrap_or(0.0) as f64);
+            return Lf!("reserving disk space · {p}", "занимает место на диске · {p}");
         }
         StateName::Moving => {
             let p = percent(t.check_fraction.unwrap_or(0.0) as f64);
@@ -521,7 +581,7 @@ pub fn line(t: &Torrent, queue_no: Option<u32>, left: TimeLeft) -> String {
                 of(t.progress_bytes, t.selected_bytes)
             })
         }
-        StateName::Error | StateName::Checking | StateName::Moving => {}
+        StateName::Error | StateName::Checking | StateName::Reserving | StateName::Moving => {}
     }
     if t.note.is_some() {
         // The details say which file and why.

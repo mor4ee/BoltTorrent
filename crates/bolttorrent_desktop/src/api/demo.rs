@@ -4,7 +4,7 @@
 //! the Statistics page has its own year of daily traffic.
 //!
 //! Scenario (`--scenario`): normal | lost | empty | starting | firstday | young | noadapter | troubles |
-//! unwell | plain | few | miles | full | loading | checks | found | waking | trackers.
+//! unwell | plain | few | miles | full | loading | checks | found | waking | trackers | season.
 //! `--reach none`: nobody reached Air.
 //!
 //! Here: the engine's state (`State`) and `DemoBackend`. In `demo/`: `scenario` (the options), `mock` (the
@@ -12,6 +12,7 @@
 //! of `Backend` and its domains), and the subjects: `torrents`, `peers`, `feeds`, `awards`, `network`, `limits`, …
 
 mod scenario;
+mod season;
 mod mock;
 mod begin;
 mod clock;
@@ -69,8 +70,17 @@ mod checks;
 mod complete;
 pub mod remote;
 mod dirs;
+mod disk_jobs;
 pub use dirs::recent_folders;
 
+#[cfg(test)]
+thread_local! {
+    /// The next renames of many files are refused, as by a program that holds one of them.
+    pub static REFUSE_RENAMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The next list of files, or change of what is ticked, is answered once this has been sent.
+    pub static ANSWER_LATER: std::cell::Cell<Option<futures::channel::oneshot::Receiver<()>>> =
+        const { std::cell::Cell::new(None) };
+}
 pub use scenario::{DemoAwards, DemoOptions, Scenario};
 use mock::{
     MockFile, MockTorrent, Rng, Seed, address_id, check_files, contains_any, few, host_of,
@@ -176,6 +186,8 @@ struct State {
     #[cfg(test)]
     settings_file: Vec<String>,
     opts: DemoOptions,
+    /// Each demo's own: tests run side by side.
+    i2p: I2pView,
     /// The import from qBittorrent: how far it is, and whether it is over.
     qb_at: Option<usize>,
     qb_imported: bool,
@@ -211,11 +223,16 @@ struct State {
     sess_down: f64,
     log_lines: Vec<LogLine>,
     creating: Option<(u64, u64)>,
+    /// What a test says the disk does.
+    #[cfg(test)]
+    test_jobs: disk_jobs::TestJobs,
     /// `cancel_create` was asked for while the made-up creation runs.
     create_cancelled: bool,
     lost_since: Option<u64>,
     previews: HashMap<String, MockTorrent>,
     prio: HashMap<String, HashMap<u32, Priority>>,
+    /// The paths the files of a renamed torrent had first, for "Put the original names back".
+    own_names: HashMap<String, Vec<Vec<String>>>,
     extra_trackers: HashMap<String, Vec<String>>,
     /// Trackers taken off with their state, by their address: "Undo" puts them back.
     gone_trackers: HashMap<String, Tracker>,
@@ -541,6 +558,14 @@ impl DemoBackend {
         s.emit();
     }
 
+    /// Changes a torrent behind the window's back.
+    #[cfg(test)]
+    pub fn change(&self, hash: &str, edit: impl FnOnce(&mut Torrent)) {
+        let mut s = self.state.lock();
+        edit(&mut s.find(hash).expect("it is in the list").t);
+        s.emit();
+    }
+
     /// Changes the engine's settings behind the window's back.
     #[cfg(test)]
     pub fn edit_settings(&self, edit: impl FnOnce(&mut EngineSettings)) {
@@ -593,6 +618,18 @@ impl DemoCalls {
             return ready(Err(anyhow!(why)));
         }
         ready(f(&mut self.state.lock()))
+    }
+
+    /// `call`, whose answer a test may hold back (`ANSWER_LATER`).
+    fn held<T: Send + 'static>(call: Call<T>) -> Call<T> {
+        #[cfg(test)]
+        if let Some(sent) = ANSWER_LATER.take() {
+            return Box::pin(async move {
+                let _ = sent.await;
+                call.await
+            });
+        }
+        call
     }
 
     /// Answers after `ms`, like the mock's `await sleep(ms)` before its work.

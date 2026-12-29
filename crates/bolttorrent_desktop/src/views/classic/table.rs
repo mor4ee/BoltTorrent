@@ -397,7 +397,7 @@ fn rank(t: &Torrent) -> (u8, Option<Stop>) {
     let place = match t.state {
         StateName::Downloading => 0,
         StateName::Seeding => 1,
-        StateName::Checking | StateName::Moving => 2,
+        StateName::Checking | StateName::Reserving | StateName::Moving => 2,
         StateName::Queued => 3,
         StateName::WaitingAdapter | StateName::WaitingNetwork | StateName::Loading => 4,
         StateName::Paused => 5,
@@ -956,6 +956,7 @@ impl ClassicView {
         if in_pane {
             entries = menu::with_details_shown(entries);
         }
+        let other_names = m.has_other_names(&hash);
         let targets = row_actions::targets(m, Some(&hash));
         // Here a category, a tag and a limit are one press each; the line with all of them
         // goes to the head of «Ещё ›».
@@ -971,7 +972,8 @@ impl ClassicView {
             [RowAct::QueueMenu, RowAct::CopyMenu, RowAct::MoreMenu]
                 .into_iter()
                 .filter_map(|act| {
-                    let mut list = menu::submenu(&t, act)?;
+                    let list = menu::submenu(&t, act)?;
+                    let mut list = menu::with_names(list, targets.len() > 1, other_names);
                     if act == RowAct::MoreMenu {
                         let all = entries.iter().find(|e| edit(e)).cloned();
                         list.splice(0..0, all.into_iter().chain([Entry::Sep]));
@@ -1009,8 +1011,20 @@ impl ClassicView {
         });
         self.show_menu(menu, at, None, lines, pop::MENU, by_keys, window, cx);
         if let Some(m) = &mut self.row_menu {
-            m.row = Some(row);
+            m.row = Some(row.clone());
         }
+        // Whether its files have other names is asked now; the answer is there before the menu is seen.
+        let has = self.model.update(cx, |m, cx| m.ask_other_names(row.clone(), cx));
+        cx.spawn_in(window, async move |this, cx| {
+            if has.await.is_some_and(|has| has != other_names) {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if this.row_menu.as_ref().is_some_and(|m| m.row.as_ref() == Some(&row)) {
+                        this.open_row_menu(row, at, by_keys, window, cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     // ---- the columns' arrangement ------------------------------------------------------------
@@ -1050,7 +1064,10 @@ impl ClassicView {
             let mut texts: Vec<(String, f32)> = m
                 .list_torrents()
                 .into_iter()
-                .map(|t| cell_text_of(&self.numbers, c, t, &ui::state_text(t, &look_of(t, &p)), m.time_left()))
+                .map(|t| {
+                    let status = ui::state_text(t, &look_of(t, &p), m.disk.places.get(&t.info_hash));
+                    cell_text_of(&self.numbers, c, t, &status, m.time_left())
+                })
                 .collect();
             // The widest is among the longest: thousands of rows are not measured for it.
             texts.sort_by_key(|x| std::cmp::Reverse(x.0.chars().count()));
@@ -1513,14 +1530,18 @@ impl ClassicView {
                         // full under the pointer, like the name.
                         // What follows the word ("Downloading · 1.9 GB waiting for check") shows
                         // where it fits whole.
-                        let text = ui::state_text(t, &lk);
+                        let place = self.model.read(cx).disk.places.get(&t.info_hash).filter(|at| at.holds(t)).cloned();
+                        let text = ui::state_text(t, &lk, place.as_ref());
                         let room = w - 16. - 6.;
                         let cut = if text == lk.word {
                             name_cut(&text, room, window)
                         } else {
                             ui::figures_w(window, &text, theme::fs(12.5).as_f32()) > room
                         };
-                        let shown = if cut { lk.word.to_owned() } else { text.clone() };
+                        // Its place in few letters says more than the word again: the icon has the state.
+                        let short = place.filter(|_| cut).map(|at| at.short());
+                        let short = short.filter(|s| ui::figures_w(window, s, theme::fs(12.5).as_f32()) <= room);
+                        let shown = if cut { short.unwrap_or_else(|| lk.word.to_owned()) } else { text.clone() };
                         div()
                             .id(id("state"))
                             .debug_selector(|| format!("cl-state-{h}"))

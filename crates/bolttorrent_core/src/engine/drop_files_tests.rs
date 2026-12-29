@@ -56,7 +56,7 @@ fn noise(seed: u64, len: usize) -> Vec<u8> {
         .collect()
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+pub(in crate::engine) fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap().flatten() {
         let at = to.join(entry.file_name());
@@ -85,6 +85,19 @@ pub(in crate::engine) fn tree(folder: &Path) -> Vec<String> {
     walk(folder, "", &mut out);
     out.sort();
     out
+}
+
+/// A torrent of one file of its own, which lies whole in a folder: the .torrent file, and that folder.
+pub(in crate::engine) async fn a_torrent(root: &Path, name: &str, len: usize) -> (PathBuf, PathBuf) {
+    let folder = root.join(format!("{name}-dl"));
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(format!("{name}.bin"));
+    fs::write(&file, noise(7, len)).unwrap();
+    let options = CreateTorrentOptions { piece_length: Some(PIECE as u32), ..Default::default() };
+    let made = create_torrent(&file, options, &BlockingSpawner::new(2)).await.unwrap();
+    let torrent = root.join(format!("{name}.torrent"));
+    fs::write(&torrent, made.as_bytes().unwrap()).unwrap();
+    (torrent, folder)
 }
 
 /// One download, whole on the disk, in a session without network. The engine can be closed and
@@ -1330,5 +1343,34 @@ async fn many_files_at_once() {
     assert!(sides > 0 && sides < 60, "{sides}");
     // The folders 00 to 02 and 17 to 19 have files that stay, and the hidden one is there.
     assert_eq!(fs::read_dir(w.home()).unwrap().count(), 7, "{:?}", tree(&w.home()));
+    w.close().await;
+}
+
+/// Issue #181: chosen files on their way off the disk are a job, until they are gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deletion_of_files_is_a_job_while_it_lasts() {
+    let mut w = World::new(PACK).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (engine, told) = (w.engine().clone(), seen.clone());
+    HOOKS.lock().push((
+        w.hash.clone(),
+        Arc::new(move |at| {
+            if matches!(at, At::BeforeDelete | At::AfterDelete) {
+                told.lock().push(engine.disk_jobs());
+            }
+        }),
+    ));
+    w.delete(&["b.bin"]).await.unwrap();
+    let seen = std::mem::take(&mut *seen.lock());
+    let of = |i: usize| {
+        assert_eq!(seen[i].len(), 1, "{seen:?}");
+        assert_eq!((seen[i][0].kind, seen[i][0].files), (crate::JobKind::DeletingFiles, Some(1)));
+        (seen[i][0].done, seen[i][0].total)
+    };
+    assert_eq!((of(0), of(1)), ((0, 0), (1, 1)));
+    assert_eq!(seen[1][0].file.as_deref(), Some(Path::new("b.bin")));
+    w.settle().await;
+    assert_eq!(w.engine().disk_jobs(), []);
+    HOOKS.lock().retain(|(hash, _)| *hash != w.hash);
     w.close().await;
 }

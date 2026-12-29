@@ -65,6 +65,16 @@ pub enum Scenario {
     /// Downloads on the regular network, one held back by each cause «Почему медленно?» names
     /// (`demo/slow.rs`).
     Slow,
+    /// Two downloads whose files get their room on a slow disk, before anything comes (issue #176,
+    /// `demo/slow.rs`).
+    Reserving,
+    /// Everything the disk can be busy with, and everything that can wait for it (issue #181,
+    /// `demo/disk_jobs.rs`).
+    Jobs,
+    /// A torrent moves to another drive and three wait for it (`demo/disk_jobs.rs`).
+    Moves,
+    /// The same, and nothing has moved for four minutes.
+    MoveStands,
     /// Chosen files of a download checked, each with another result, and such a check under way
     /// (issue #42, `demo/check_files.rs`).
     Chosen,
@@ -79,6 +89,8 @@ pub enum Scenario {
     BansLong,
     /// Files from http(s) links (issue #46, `demo/links.rs`).
     Links,
+    /// Plain, and a season to be renamed (issue #170, `demo/season.rs`).
+    Season,
     /// Plain, on a computer with VPNs to choose from (issue #75, `demo/vpn.rs`).
     Vpns,
     /// The same, and the torrents go through a WireGuard file.
@@ -158,11 +170,16 @@ impl Scenario {
             "trackers" => Some(Scenario::Trackers),
             "stops" => Some(Scenario::Stops),
             "slow" => Some(Scenario::Slow),
+            "reserving" => Some(Scenario::Reserving),
+            "jobs" => Some(Scenario::Jobs),
+            "moves" => Some(Scenario::Moves),
+            "movestands" => Some(Scenario::MoveStands),
             "chosen" => Some(Scenario::Chosen),
             "unticked" => Some(Scenario::Unticked),
             "bans" => Some(Scenario::Bans),
             "bans-long" => Some(Scenario::BansLong),
             "links" => Some(Scenario::Links),
+            "season" => Some(Scenario::Season),
             "again" => Some(Scenario::Again),
             "vpns" => Some(Scenario::Vpns),
             "vpnon" => Some(Scenario::VpnOn),
@@ -181,9 +198,14 @@ impl Scenario {
         }
     }
 
+    /// What the disk does is what is to be seen (`demo/disk_jobs.rs`).
+    pub(super) fn disk(self) -> bool {
+        matches!(self, Scenario::Jobs | Scenario::Moves | Scenario::MoveStands)
+    }
+
     /// As most people have it: the regular network, no Air.
     pub(super) fn plain(self) -> bool {
-        matches!(self, Scenario::Plain | Scenario::Unreached) || self.vpns() && !self.vpns_air()
+        matches!(self, Scenario::Plain | Scenario::Unreached | Scenario::Season) || self.vpns() && !self.vpns_air()
     }
 
     /// A computer with VPNs where one is Air's.

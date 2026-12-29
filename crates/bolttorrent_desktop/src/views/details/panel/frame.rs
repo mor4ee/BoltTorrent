@@ -341,6 +341,17 @@ impl DetailsView {
         if self.tab == DetailsTab::Overview && red || told && stands {
             rest.clear();
         }
+        // Issue #181: where it waits for the disk; the plate does not say that.
+        {
+            let places = &self.model.read(cx).disk.places;
+            let at = places.get(&t.info_hash).filter(|at| at.holds(t));
+            match at {
+                Some(at) if at.check => rest = at.words(),
+                Some(at) if rest.is_empty() => rest = at.words(),
+                Some(at) => rest += &format!(" · {}", at.words()),
+                None => {}
+            }
+        }
         // What follows the state's word goes to a line of its own where the whole status would be
         // cut on one ("· в очереди пров…"); once it did for this torrent in this room, it stays.
         let split = self.room.is_some_and(|room| {
@@ -784,12 +795,14 @@ impl DetailsView {
             rounds.push(check_btn(h.clone(), cx));
         } else {
             rounds.push(folder_btn(h.clone(), cx));
-            rounds.push(if t.kind == Kind::Intake && playable {
-                play_btn(
-                    h.clone(),
-                    L("Play while it downloads", "Смотреть, пока качается"),
-                    cx,
-                )
+            // While it waits for a way out of its trouble there is nothing to play, and the check may help.
+            let stuck = matches!(act, MainAct::Mend | MainAct::Rest);
+            rounds.push(if t.kind == Kind::Intake && playable && !stuck {
+                let tip = match act {
+                    MainAct::Pause => L("Play while it downloads", "Смотреть, пока качается"),
+                    _ => L("Play in your player", "Смотреть в плеере"),
+                };
+                play_btn(h.clone(), tip, cx)
             } else {
                 check_btn(h.clone(), cx)
             });

@@ -9,6 +9,7 @@ use crate::{
     layout::{Column, GroupBy, ListTable},
     model::{Filter, Order, SortKey, ViewMode},
     theme::glyph,
+    views::dialogs::rename_files,
 };
 
 use super::{
@@ -80,6 +81,9 @@ pub enum RowAct {
     MarkComplete,
     /// The start of the tracker addresses of all the targets changes, keys kept (issue #28).
     ReplaceTrackers,
+    /// "Rename files…", and the torrent's own names for all of them again (issue #170).
+    RenameFiles,
+    FormerNames,
 }
 
 /// The commands that mean something for a file from a link (issue #46), too: it has no pieces, no
@@ -204,10 +208,11 @@ fn order_toggles(t: &Torrent) -> Vec<Entry> {
     ]
 }
 
-/// Whether a torrent has something to play in the owner's player now.
+/// Whether a torrent has something to play in the owner's player. It need not have begun: Play starts
+/// it, and says why when it cannot (issue #174).
 pub fn playable(t: &Torrent) -> bool {
     matches!(t.content, ContentHint::Video | ContentHint::Audio)
-        && (t.kind == Kind::Air || t.progress_bytes > 0)
+        && !t.no_files
         // A file from a link (issue #46) is opened as it is, once it is whole.
         && (t.direct.is_none() || t.finished)
 }
@@ -326,6 +331,9 @@ fn more_menu(t: &Torrent) -> Vec<Entry> {
             glyph::RECHECK,
             RowAct::MarkComplete,
         )));
+    }
+    if rename_files::can(t) {
+        items.push(Entry::Item(row(rename_files::label(), glyph::RENAME_FILES, RowAct::RenameFiles)));
     }
     items.extend([
         hinted(
@@ -565,6 +573,22 @@ pub fn with_details_shown(mut menu: Vec<Entry>) -> Vec<Entry> {
                 RowAct::DetailsWindow,
             );
         }
+    }
+    menu
+}
+
+/// "More ›" where `many` torrents are meant: no two have one season, so their files are not renamed together. And of one whose
+/// files have `other_names` than it gives them: they can have the former ones back.
+pub fn with_names(mut menu: Vec<Entry>, many: bool, other_names: bool) -> Vec<Entry> {
+    let at = menu.iter().position(|e| matches!(e, Entry::Item(i) if i.pick == Pick::Row(RowAct::RenameFiles)));
+    let Some(at) = at else { return menu };
+    if many {
+        menu.remove(at);
+    } else if other_names {
+        menu.insert(
+            at + 1,
+            Entry::Item(row(rename_files::back_label(), glyph::FORMER_NAMES, RowAct::FormerNames)),
+        );
     }
     menu
 }
@@ -980,10 +1004,13 @@ mod tests {
         let got = labels(&row_menu(&part, Kind::Intake));
         assert_eq!(got[0], "Download the rest here");
         assert!(!got.contains(&"Resume".to_owned()));
-        assert!(
-            !got.contains(&"Play in your player".to_owned()),
-            "nothing to play before a byte came in"
-        );
+        assert!(!got.contains(&"Play in your player".to_owned()), "its files are no films");
+        let mut film = torrent("f", Kind::Intake, StateName::Paused);
+        film.content = ContentHint::Video;
+        assert_eq!(film.progress_bytes, 0);
+        assert!(playable(&film), "Play starts it (issue #174)");
+        film.no_files = true;
+        assert!(!playable(&film), "none of its files is chosen yet");
         assert!(
             !whole(&t).contains(&"Start super seeding".to_owned()),
             "super seeding waits for the download to finish"
@@ -1046,7 +1073,7 @@ mod tests {
         t.sequential = true;
         let more = submenu(&t, RowAct::MoreMenu).unwrap();
         assert_eq!(
-            labels(&more)[7..],
+            labels(&more)[8..],
             [
                 "—",
                 "Download in sequential order",

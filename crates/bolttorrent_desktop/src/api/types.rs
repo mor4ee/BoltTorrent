@@ -48,6 +48,8 @@ pub enum StateName {
     /// to be loaded (issue #12).
     Loading,
     Checking,
+    /// Room for its whole files is being taken on their drive (issue #176).
+    Reserving,
     /// Its files are on their way to another folder, or wait for their turn.
     Moving,
     Seeding,
@@ -59,9 +61,15 @@ pub enum StateName {
 }
 
 impl StateName {
-    /// Its files are checked or moved ([`Torrent::share_is_of_files`]: what its percent is of).
+    /// It is at work or waits for its turn: what "Pause all" is there for.
+    pub fn runs_or_waits(self) -> bool {
+        use StateName::*;
+        matches!(self, Downloading | Seeding | Queued | Checking | Reserving)
+    }
+
+    /// Its files are checked or moved, or get their room ([`Torrent::share_is_of_files`]: what its percent is of).
     pub fn on_files(self) -> bool {
-        matches!(self, StateName::Checking | StateName::Moving)
+        matches!(self, StateName::Checking | StateName::Reserving | StateName::Moving)
     }
 }
 
@@ -277,6 +285,8 @@ pub use bolttorrent_core::{
 
 /// The copy milestones the engine marks: 1, 2, 5, 10, 20, 50, … × without an end.
 pub use bolttorrent_core::copy_milestones;
+/// Issue #181: what is done with the disk now, and what waits.
+pub use bolttorrent_core::{DiskJob, JobCounts, JobKind, JobState, JobUnit, WaitsFor};
 
 /// A copy milestone a torrent reached: `copies` full copies given away. `at_unix` None: reached before
 /// BoltTorrent kept the dates (only "earlier" is known).
@@ -537,9 +547,8 @@ pub struct EngineSettings {
     pub incomplete_suffix: String,
     /// Each finished file leaves the folder for incomplete downloads at once.
     pub move_completed_files: bool,
-    /// Where parts of files that are not chosen are kept (issue #55). None = among the torrent's
-    /// files.
-    pub parts_folder: Option<String>,
+    /// Where parts of files that are not chosen are kept (issues #55, #180).
+    pub parts_in: Option<PartsIn>,
     /// Share limit action, inactive seeding time, match all, overall queue cap, slow torrents.
     pub share: ShareSettings,
     /// Rate-limit rules, upload slots, outgoing connections of seeds, requests per peer.
@@ -554,7 +563,7 @@ pub struct EngineSettings {
 }
 
 pub use bolttorrent_core::{
-    AddOptions, AddingSettings, ContentLayout, RemoveMode, StopCondition, TmmChange,
+    AddOptions, AddingSettings, ContentLayout, PartsIn, RemoveMode, StopCondition, TmmChange,
     TorrentFileAfter, WatchFolder,
 };
 
@@ -642,7 +651,7 @@ pub struct Snapshot {
     pub startup: Option<Startup>,
     /// Another VPN has the name of Air's adapter: Air waits for the answer (`allow_air_vpn`).
     pub air_question: Option<VpnQuestion>,
-    /// The folder of `EngineSettings::parts_folder` is not there, and downloads have parts in it.
+    /// The folder of `PartsIn::Folder` is not there, and downloads have parts in it.
     pub parts_gone: Option<PartsGone>,
 }
 
@@ -1268,11 +1277,11 @@ impl Torrent {
                 && self.rest.is_some_and(|r| r.fraction.is_none()))
     }
 
-    /// Its bar and its percent are of the check or the move of its files (`check_fraction`), not
+    /// Its bar and its percent are of the check, the room or the move of its files (`check_fraction`), not
     /// of what is here. A download that started before its check is over knows what is here for
     /// sure, and keeps that figure to the end of the check (issue #32).
     pub fn share_is_of_files(&self) -> bool {
-        self.state == StateName::Moving
+        matches!(self.state, StateName::Moving | StateName::Reserving)
             || (self.state == StateName::Checking && self.rest.is_none())
     }
 

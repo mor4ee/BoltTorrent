@@ -91,9 +91,9 @@ pub(in crate::views::details) fn cell_bar(cells: Vec<f32>, color: Hsla, track: H
 }
 
 /// How much of the pieces is here. The files on their way to another folder are all still the
-/// torrent's: how far the move is stands in the list.
+/// torrent's: how far the move is stands in the list, and so does how much room is taken.
 pub(super) fn pieces_share(t: &Torrent) -> f64 {
-    if t.state == StateName::Moving {
+    if matches!(t.state, StateName::Moving | StateName::Reserving) {
         sort::have_of(t)
     } else {
         sort::share_of(t).0
@@ -102,23 +102,31 @@ pub(super) fn pieces_share(t: &Torrent) -> f64 {
 
 /// Issue #9, under General's bars: the file the check reads now and how far into it, or why the
 /// check reads nothing (it waits its turn, or was paused midway), as Tablo's status line says it.
-fn check_line(t: &Torrent, p: &Palette) -> Option<gpui_kit::Stateful<Div>> {
+fn check_line(t: &Torrent, place: Option<&crate::present::Place>, p: &Palette) -> Option<gpui_kit::Stateful<Div>> {
     let (icon, ink, line) = match crate::present::check_now(t).filter(|_| t.asked.is_none()) {
         Some((word, what)) => ("scan-search", p.amber, format!("{word}{colon}{what}", colon = crate::i18n::colon())),
         None => {
-            let (word, what) = match crate::present::check_aside(t) {
-                Some((word, what)) => (word, what.to_owned()),
+            let aside = crate::present::check_aside_at(t, place)
                 // Why it stands (issue #39), or what of a download waits for its check.
-                None => stop_aside(t).or_else(|| crate::present::rest_aside(t))?,
-            };
-            let icon = if t.asked.is_some() {
+                .or_else(|| stop_aside(t))
+                .or_else(|| crate::present::rest_aside(t));
+            // Issue #181: it goes to another folder when its turn comes.
+            let moves = crate::present::move_aside(t, place).map(|s| crate::mark::capital(&s));
+            let icon = if aside.is_none() {
+                "folder-input"
+            } else if t.asked.is_some() {
                 crate::views::tablo::ASKED_SVG
             } else if t.check_waits() || t.rest.is_some() {
                 crate::views::tablo::CHECK_WAITS_SVG
             } else {
                 crate::views::tablo::state_svg(t.state)
             };
-            (icon, p.text_3, format!("{word} · {what}"))
+            let line = match (aside, moves) {
+                (Some((word, what)), Some(place)) => format!("{word} · {what} · {place}"),
+                (Some((word, what)), None) => format!("{word} · {what}"),
+                (None, place) => place?,
+            };
+            (icon, p.text_3, line)
         }
     };
     Some(
@@ -188,7 +196,7 @@ impl DetailsView {
         let track = p.piece_miss;
         let fill_c = match t.state {
             StateName::Seeding | StateName::Done => p.green,
-            StateName::Checking | StateName::Moving => p.amber,
+            StateName::Checking | StateName::Reserving | StateName::Moving => p.amber,
             StateName::Error => p.red,
             StateName::Paused | StateName::Queued if !t.finished => p.gray,
             _ => p.blue,
@@ -513,7 +521,7 @@ impl DetailsView {
                     avail_bar,
                     two(avail),
                 ))
-                .children(check_line(t, p)),
+                .children(check_line(t, self.model.read(cx).disk.places.get(&t.info_hash), p)),
         )
         .child(grid)
         .child(self.render_about(t, p, window, cx))

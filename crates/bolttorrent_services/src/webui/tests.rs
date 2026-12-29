@@ -2980,6 +2980,7 @@ async fn preferences_sent_back_as_they_came_change_nothing() {
     assert_eq!(prefs["file_log_enabled"], false);
     assert_eq!(prefs["resolve_peer_host_names"], true);
     assert_eq!(prefs["bolttorrent_use_system_proxy"], false);
+    assert_eq!(prefs["proxy_rss"], false);
     assert_eq!(prefs["bolttorrent_use_system_dns"], false);
     // Quiet mode holds the upload though nobody set a limit for it
     assert_ne!(prefs["alt_up_limit"], 0);
@@ -3057,6 +3058,7 @@ async fn preferences_that_were_only_for_show_act() {
         "proxy_username": "me",
         "proxy_password": "a b@c",
         "proxy_hostname_lookup": false,
+        "proxy_rss": true,
         "bolttorrent_use_system_proxy": true,
         "bolttorrent_use_system_dns": true,
         "max_active_downloads": -1,
@@ -3070,7 +3072,7 @@ async fn preferences_that_were_only_for_show_act() {
     }
     let s = t.state.engine.torrents_snapshot().settings.clone();
     assert_eq!(s.intake_proxy.as_deref(), Some("socks5://me:a%20b%40c@127.0.0.1:1080"));
-    assert!(s.net.system_proxy && s.net.system_dns);
+    assert!(s.net.system_proxy && s.net.system_dns && s.net.feeds_by_proxy);
     assert!(s.max_active_downloads > 1000);
     assert!(s.move_completed_files);
     assert!(std::path::Path::new(&logs).join("bolttorrent.log").exists());
@@ -3421,7 +3423,7 @@ fn the_built_in_page_does_what_it_shows() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_page_asks_for_the_window_s_look_and_its_chart() {
     let mut t = start(|_| {}).await;
-    for path in ["app/windowLook", "transfer/speedHistory"] {
+    for path in ["app/windowLook", "transfer/speedHistory", "transfer/diskJobs"] {
         assert_eq!(t.get(path).await.0, 403, "{path}: only for those who signed in");
     }
     t.login().await;
@@ -3432,6 +3434,8 @@ async fn the_page_asks_for_the_window_s_look_and_its_chart() {
     )
     .unwrap();
     assert_eq!(t.json("app/windowLook").await, serde_json::json!({ "tablo_dark": "graphite" }));
+    let nothing = serde_json::json!({ "running": 0, "queued": 0, "waiting": 0, "needs_user": 0, "jobs": [] });
+    assert_eq!(t.json("transfer/diskJobs").await, nothing);
     let h = t.json("transfer/speedHistory").await;
     assert_eq!(h["step"], 15);
     for k in ["down", "up"] {
@@ -3726,6 +3730,23 @@ async fn a_torrent_with_no_file_chosen_waits_for_one() {
     let (status, body) = t.post("torrents/start", &[("hashes", &hash)]).await;
     assert_eq!(status, 200, "{body}");
     until("it runs", || {
+        let snap = t.state.engine.torrents_snapshot();
+        snap.torrents.iter().any(|x| x.info_hash == hash && x.state == bolttorrent_core::SeedState::Downloading)
+    })
+    .await;
+
+    // Issue #178: priority 0 for every file, as scripts do before they pick some. It stands, and goes on with them.
+    let none = [("hash", hash.as_str()), ("id", "0|1"), ("priority", "0")];
+    let (status, body) = t.post("torrents/filePrio", &none).await;
+    assert_eq!(status, 200, "{body}");
+    let x = t.json(&info).await[0].clone();
+    assert_eq!((&x["state"], &x["stop_reason"]), (&json!("stoppedDL"), &json!("no_files")), "{x}");
+    assert_eq!((&x["size"], &x["progress"], &x["completion_on"]), (&json!(0), &json!(0.0), &json!(-1)));
+    let files = t.json(&format!("torrents/files?hash={hash}")).await;
+    assert!(files.as_array().unwrap().iter().all(|f| f["priority"] == json!(0)), "{files}");
+    let (status, body) = t.post("torrents/filePrio", &chosen).await;
+    assert_eq!(status, 200, "{body}");
+    until("it goes on by itself", || {
         let snap = t.state.engine.torrents_snapshot();
         snap.torrents.iter().any(|x| x.info_hash == hash && x.state == bolttorrent_core::SeedState::Downloading)
     })

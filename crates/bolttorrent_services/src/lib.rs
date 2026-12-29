@@ -30,6 +30,8 @@ mod pieces;
 pub mod portable;
 pub mod plugins;
 mod qb_import;
+/// "Rename files": the new names of many files of a torrent at once (issue #170).
+pub mod renaming;
 /// The title of a release taken apart, and an RSS rule made of it.
 pub mod release;
 /// A qBittorrent on another computer, driven through its WebAPI (issue #16).
@@ -563,7 +565,7 @@ mod tests {
         // A program that is not started is told of in both journals, once in each.
         let line = "xargs two-services-in-one-process %N";
         for s in [&a, &b, &a, &b] {
-            assert!(s.state.refused.refuses(&s.state.engine, "hash", line));
+            assert!(s.state.refused.refuses(&s.state.engine, "hash", line, &Default::default()));
         }
         for s in [&a, &b] {
             let events = s.state.engine.events();

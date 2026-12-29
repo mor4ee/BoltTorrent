@@ -177,7 +177,7 @@ pub(super) fn convert_snapshot(
             incomplete_ext: settings.incomplete_ext,
             incomplete_suffix: settings.incomplete_suffix.clone(),
             move_completed_files: settings.move_completed_files,
-            parts_folder: settings.parts_folder.as_ref().map(|p| p.display().to_string()),
+            parts_in: settings.parts_chosen(),
             share: settings.share.clone(),
             rules: settings.rules.clone(),
             alt: settings.alt,
@@ -237,6 +237,7 @@ pub(super) fn torrent(t: &core::TorrentRow, record: Arc<TorrentRecord>) -> Torre
         SeedState::Checking { fraction } => (StateName::Checking, Some(fraction)),
         // Under "Checking", with no fraction yet: `Torrent::check_waits`.
         SeedState::CheckWaiting => (StateName::Checking, None),
+        SeedState::Reserving { fraction } => (StateName::Reserving, Some(fraction)),
         SeedState::Moving { fraction } => (StateName::Moving, Some(fraction)),
         SeedState::Seeding => (StateName::Seeding, None),
         SeedState::Downloading => (StateName::Downloading, None),

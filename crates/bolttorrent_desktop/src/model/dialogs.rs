@@ -22,6 +22,8 @@ pub struct Dialogs {
     pub create_open: bool,
     /// The search plugins dialog (qBittorrent's "Search plugins…").
     pub plugins_open: bool,
+    /// Who did not answer the search it was opened from, and why: marked in it (issue #185).
+    pub plugins_silent: Vec<(String, String)>,
     pub add_peers_for: Option<String>,
     /// qBittorrent's Statistics: the session's numbers (`dialogs::session_stats`).
     pub session_stats_open: bool,
@@ -40,6 +42,8 @@ pub struct Dialogs {
     pub speeds: Option<SpeedAsk>,
     /// «Заменить адрес трекера» for these torrents (issue #28).
     pub replacing_trackers: Option<Vec<String>>,
+    /// "Rename files" of a torrent (issue #170).
+    pub rename_files: Option<RenameFiles>,
     /// The settings go into a file, or come from one (issue #37).
     pub settings_file: Option<SettingsFile>,
     /// Which opening of it this is: the same file chosen again is read again.
@@ -67,6 +71,7 @@ impl Dialogs {
             || self.create_open
             || self.add_peers_for.is_some()
             || self.replacing_trackers.is_some()
+            || self.rename_files.is_some()
             || self.settings_file.is_some()
             || self.session_stats_open
             || self.space_open
@@ -92,6 +97,7 @@ impl Dialogs {
         self.create_open = false;
         self.add_peers_for = None;
         self.replacing_trackers = None;
+        self.rename_files = None;
         self.settings_file = None;
         self.session_stats_open = false;
         self.space_open = false;
@@ -113,6 +119,8 @@ impl Dialogs {
             || self.removing.take().is_some()
             || self.add_peers_for.take().is_some()
             || self.replacing_trackers.take().is_some()
+            // It asks first when something typed there would be lost.
+            || self.rename_files.as_mut().map(|r| r.closing = true).is_some()
             || std::mem::take(&mut self.session_stats_open)
             || self.speeds.take().is_some()
             || self.editing.take().is_some()
@@ -221,8 +229,18 @@ impl AppModel {
 
     /// The search plugins dialog, over the search window or on its own.
     pub fn open_plugins(&mut self, open: bool, cx: &mut Context<Self>) {
+        // Closed, it keeps its marks while it goes.
+        if open {
+            self.dialogs.plugins_silent.clear();
+        }
         self.dialogs.plugins_open = open;
         cx.notify();
+    }
+
+    /// The same from a search that some did not answer: their names as the search has them, and why.
+    pub fn open_plugins_after(&mut self, silent: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.open_plugins(true, cx);
+        self.dialogs.plugins_silent = silent;
     }
 
     pub fn open_create(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -452,6 +470,7 @@ impl AppModel {
     /// Every dialog closes at once (the lock comes over the window).
     pub fn close_all_dialogs(&mut self, cx: &mut Context<Self>) {
         self.fixes.open = false;
+        self.disk.open = false;
         self.adding.gate = None;
         self.dialogs.close_all();
         self.win.confirm = None;
@@ -478,7 +497,7 @@ impl AppModel {
         false
     }
 
-    /// Esc: closes the dialog on top; outside dialogs the list «Что починить», the drawer, else
+    /// Esc: closes the dialog on top; outside dialogs the lists «Что починить» and «Что делает диск», the drawer, else
     /// the brush, else the newest toast.
     pub fn escape(&mut self, cx: &mut Context<Self>) {
         if self.close_top_dialog(cx) {
@@ -486,6 +505,10 @@ impl AppModel {
         }
         if self.fixes.open {
             self.open_fixes(false, cx);
+            return;
+        }
+        if self.disk.open {
+            self.open_disk(false, cx);
             return;
         }
         if self.panes.drawer.is_some() {

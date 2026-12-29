@@ -69,6 +69,28 @@ impl Stamp {
             }
     }
 
+    /// The same on the drive `was`, which has the number `now` by now.
+    pub(in crate::engine) fn on_volume(&self, was: u64, now: u64) -> Self {
+        Self { volume: if self.volume == was { now } else { self.volume }, ..self.clone() }
+    }
+
+    /// The very file, by the number the drive gives it for good. What is in it may have changed.
+    pub(in crate::engine) fn has_number_of(&self, other: &Self) -> bool {
+        self.lasting_id && other.lasting_id && self.volume == other.volume && self.id == other.id
+    }
+
+    /// The same by its size and time, where the number does not tell: on FAT, which keeps times to two
+    /// seconds, and for a drive put back from a copy. Under another number of the volume, which Linux
+    /// and a Mac may give a drive at each start, the file's own has to be the same too.
+    pub(in crate::engine) fn looks_like(&self, other: &Self) -> bool {
+        let lasting = self.lasting_id && other.lasting_id;
+        let (a, b) = (self.modified, other.modified);
+        let apart = a.duration_since(b).or_else(|_| b.duration_since(a)).unwrap_or(Duration::MAX);
+        self.bytes == other.bytes
+            && apart <= if lasting { Duration::ZERO } else { Duration::from_secs(2) }
+            && (self.volume == other.volume || lasting && self.id == other.id)
+    }
+
     /// The same file, not written to since.
     pub(in crate::engine) fn unchanged(&self, other: &Self) -> bool {
         self.same_file(other) && self.modified == other.modified
@@ -175,7 +197,7 @@ pub(super) struct Journal {
     #[serde(skip)]
     path: PathBuf,
     #[serde(skip)]
-    pub(super) share: Arc<MoveShare>,
+    pub(super) share: Arc<Pace>,
 }
 
 pub(in crate::engine) fn path_of(data: &Path, hash: &str) -> PathBuf {
@@ -540,6 +562,7 @@ impl Journal {
             let index = self.entries[entry]
                 .file
                 .context("bug: a file move without its file")?;
+            self.share.file(&self.entries[entry].rel);
             ensure!(
                 Stamp::at(&src)?.is_some_and(|now| now.same_file(&stamp)),
                 "File changed: {}",
@@ -923,6 +946,7 @@ impl Journal {
                     dst,
                     stamp,
                 } => {
+                    self.share.file(&self.entries[entry].rel);
                     ensure!(
                         Stamp::at(&src)?.is_some_and(|now| now.same_file(&stamp)),
                         "File changed: {}",
@@ -1130,12 +1154,13 @@ impl Unfinished {
     }
 
     /// How far it is, for the rows.
-    pub(in crate::engine) fn share(&self) -> Arc<MoveShare> {
+    pub(in crate::engine) fn share(&self) -> Arc<Pace> {
         self.journal.share.clone()
     }
 
     /// Waits for the disks: not on an async thread.
     pub(in crate::engine) fn finish(self) -> anyhow::Result<()> {
+        self.journal.share.begin();
         self.journal.finish(self.steps, self.saved, &self.seed)
     }
 }
@@ -1164,6 +1189,10 @@ pub(super) fn recover(shared: &Shared, path: &Path) -> anyhow::Result<Option<Unf
         .lock()
         .insert(seed.info_hash.clone(), journal.other_folder(&seed));
     if journal.crosses_volumes() && steps.iter().any(|s| matches!(s, Step::Move { .. })) {
+        // Back to where it came from, or on to where it goes when the list has it there.
+        let (from, to) = (&journal.from, &journal.to);
+        if saved { journal.share.goes(from, to) } else { journal.share.goes(to, from) }
+        journal.share.recovers();
         return Ok(Some(Unfinished {
             journal,
             steps,

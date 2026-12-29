@@ -2,7 +2,8 @@
 //! speeds with the session's totals and the upload limit, TorrentVPN's address and how many
 //! came in through it, the free space where downloads go. The session numbers come from
 //! `session_stats()` every 2 s, as Tablo's status bar gets them; the free space every 30 s and
-//! when «Освободить место» closes. Too little of it for what still downloads is told in amber.
+//! when «Освободить место» closes; before it what the disk is doing (`views::disk`), for as long as that
+//! lasts and whatever parts are switched off: a trouble has to be seen. Too little of it for what still downloads is told in amber.
 
 use crate::theme::{KeyStop as _, Words as _};
 use std::time::Duration;
@@ -23,7 +24,7 @@ use crate::{
     motion,
     prefs::Look,
     theme::{self, Palette},
-    views::{dialogs::space, fixes},
+    views::{dialogs::space, disk, fixes},
 };
 
 use super::{
@@ -37,10 +38,16 @@ const NO_VPN: f32 = 1010.;
 /// Then what the table holds, then the DHT; all are for the design's text size.
 const NO_PICKED: f32 = 800.;
 const NO_DHT: f32 = 700.;
+/// While the line of the disk is there, also the limits beside the speeds, which the toolbar has too, and the port,
+/// which the tooltip has: with it the bar comes to widths no window has without it.
+const NO_LIMITS: f32 = 980.;
+const NO_PORT: f32 = NO_DHT;
 /// Then the words of a start: its numbers stay.
 const NO_WORDS: f32 = 600.;
 /// What «5 ошибок» takes besides its words: its padding, icon, the rule after it and the gaps.
 const BADGE_ROOM: f32 = 16. + 12. + 5. + 1. + 2. * 14. - 4.;
+/// What «Перенос · 39 % · ждут 3» takes besides its words: its icon, the rule after it and the gaps.
+const DISK_ROOM: f32 = 12. + 5. + 1. + 2. * 14.;
 /// What the words of «Подключено · порт 6881» take, which the widths above were set for.
 const CONN_ROOM: f32 = 140.;
 /// A start's bar and the gap before it.
@@ -200,6 +207,17 @@ impl ClassicView {
         } else {
             w
         };
+        // What the disk is doing stands at the other end. While the list opens the start's own words and bar
+        // tell of the work, and there is room for one of the two: then only a trouble is said here.
+        let starts = m.snap.as_deref().is_some_and(|s| s.startup.is_some());
+        let disk_line = self.disk.as_ref().filter(|line| line.hurt || !starts);
+        let w = match disk_line {
+            Some(line) => {
+                let words = super::ui::figures_w(window, &line.text, theme::fs(11.5).as_f32());
+                w - DISK_ROOM - words
+            }
+            None => w,
+        };
         // Bigger text needs a wider window for the same parts.
         let w = w / super::ui::text_scale();
         let snap = m.snap.as_deref();
@@ -311,6 +329,7 @@ impl ClassicView {
                 ),
             },
         };
+        let (port, port_aside) = if disk_line.is_none() || w >= NO_PORT { (port, None) } else { (None, port) };
         // A VPN's name can be as long as somebody likes.
         let named = mode == Kind::Intake && snap.is_some_and(|s| s.through.is_some());
         let dot: AnyElement = if wait {
@@ -379,6 +398,7 @@ impl ClassicView {
                     }
                     lines.push(crate::present::startup_details(st));
                 }
+                lines.extend(port_aside.map(|port| format!("{} {port}", crate::mark::capital(L("port", "порт")))));
                 lines.push(L("Network settings (click)", "Настройки сети (нажмите)").to_owned());
                 lines.retain(|l| !l.is_empty());
                 lines.join("\n")
@@ -466,7 +486,10 @@ impl ClassicView {
         let settings = snap.map(|s| &s.settings);
         let (up_limit, down_limit) = settings.map_or((None, None), |s| s.limits_now());
         let show = |k: Option<u32>| k.map(|k| speed(u64::from(k) * 1024));
-        let (up_limit, down_limit) = (show(up_limit), show(down_limit));
+        let (up_limit, down_limit) = match disk_line.is_none() || w >= NO_LIMITS {
+            true => (show(up_limit), show(down_limit)),
+            false => (None, None),
+        };
         let sp = |v: u64| {
             if v > 0 {
                 speed(v)
@@ -626,6 +649,27 @@ impl ClassicView {
         }
 
         bar = bar.child(div().flex_1());
+        let free_shown = self.free.is_some() && shows(StatusItem::Free);
+        if let Some(line) = disk_line {
+            bar = bar.child(
+                pressed(part("cl-sb-disk"))
+                    .debug_selector(|| "disk-line".into())
+                    .relative()
+                    .gap(px(5.))
+                    .when(line.hurt, |d| d.text_color(p.amber))
+                    .when(m.disk.open, |d| d.bg(hover_bg))
+                    .child(disk::probe(m))
+                    .child(theme::svg_icon_inherit_as(line.icon, 12., true))
+                    .child(line.text.clone())
+                    .tooltip(tip(L("What the disk is doing", "Что делает диск")))
+                    .on_click(cx.listener(|this, e: &gpui_kit::ClickEvent, _, cx| {
+                        this.model.update(cx, |m, cx| disk::press_line(m, e, cx));
+                    })),
+            );
+            if free_shown {
+                bar = bar.child(sep(&p));
+            }
+        }
         if let Some((dir, free)) = self.free.as_ref().filter(|_| shows(StatusItem::Free)) {
             // More is still to come than there is room for: said while something can be done.
             let short = space::lacking(m, &fixes::disk_of(dir), *free);

@@ -21,6 +21,7 @@ pub mod logs_peers;
 pub mod logs_report;
 pub mod quick;
 pub mod remove;
+pub mod rename_files;
 pub mod replace_trackers;
 pub mod session_stats;
 pub mod settings_file;
@@ -1822,7 +1823,7 @@ pub fn parts_folder_dialog(cx: &mut Context<AppModel>) {
             return;
         };
         model.update(cx, |m, cx| {
-            let call = m.backend().settings().set_parts_folder(Some(dir));
+            let call = m.backend().settings().set_parts_in(Some(crate::api::PartsIn::Folder(dir.into())));
             let what = L(
                 "Couldn't change the folder for parts of files",
                 "Не удалось сменить папку для частей файлов",

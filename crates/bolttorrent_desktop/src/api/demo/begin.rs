@@ -156,6 +156,7 @@ impl State {
             refuse_late: Default::default(),
             #[cfg(test)]
             settings_file: Vec::new(),
+            i2p: i2p::begins(),
             qb_at: None,
             qb_imported: false,
             r: Rng::new(20261207),
@@ -235,7 +236,7 @@ impl State {
                 incomplete_ext: true,
                 incomplete_suffix: ".!qB".into(),
                 move_completed_files: false,
-                parts_folder: None,
+                parts_in: None,
                 share: ShareSettings::default(),
                 rules: PeerRules::default(),
                 alt: AltSpeed::default(),
@@ -295,10 +296,13 @@ impl State {
             sess_down: 9.8 * GB,
             log_lines: Vec::new(),
             creating: None,
+            #[cfg(test)]
+            test_jobs: Default::default(),
             create_cancelled: false,
             lost_since: None,
             previews: HashMap::new(),
             prio: HashMap::new(),
+            own_names: HashMap::new(),
             extra_trackers: HashMap::new(),
             gone_trackers: HashMap::new(),
             journal: journal::DemoJournal::default(),
@@ -443,6 +447,9 @@ impl State {
                 Scenario::Checks => checks::seeds(),
                 Scenario::Stops => stop_states::seeds(),
                 Scenario::Slow => slow::seeds(),
+                Scenario::Reserving => slow::reserving(),
+                Scenario::Jobs => disk_jobs::seeds(),
+                Scenario::Moves | Scenario::MoveStands => disk_jobs::moves(),
                 Scenario::Chosen => check_files::seeds(),
                 _ => seeds(),
             };
@@ -484,6 +491,7 @@ impl State {
             Scenario::NoAdapter
             | Scenario::Plain
             | Scenario::Unreached
+            | Scenario::Season
             | Scenario::Vpns
             | Scenario::VpnOn
             | Scenario::VpnLost
@@ -496,6 +504,10 @@ impl State {
             | Scenario::VpnSystem
             | Scenario::VpnProxy
             | Scenario::Waking
+            | Scenario::Reserving
+            | Scenario::Jobs
+            | Scenario::Moves
+            | Scenario::MoveStands
             | Scenario::Slow => {
                 self.link = Link::Waiting {
                     reason: NO_ADAPTER.into(),
@@ -537,6 +549,16 @@ impl State {
         if scenario == Scenario::Slow {
             slow::set(self);
         }
+        if scenario == Scenario::Reserving {
+            let room = [0.34, 0.02].into_iter();
+            let taken = self.torrents.iter_mut().filter(|t| t.t.state == StateName::Reserving);
+            for (t, share) in taken.zip(room) {
+                t.t.check_fraction = Some(share);
+            }
+        }
+        if scenario.disk() {
+            disk_jobs::set(self);
+        }
         if scenario == Scenario::Chosen {
             check_files::set(self);
         }
@@ -553,6 +575,9 @@ impl State {
         }
         if scenario == Scenario::Links {
             links::set(self);
+        }
+        if scenario == Scenario::Season {
+            season::set(self);
         }
         if scenario == Scenario::Found {
             let many = |t: &MockTorrent| {
@@ -809,7 +834,7 @@ impl State {
         if scenario == Scenario::Lost {
             ev(self, 95, EventKind::AdapterLost, NO_ADAPTER, None);
         }
-        if scenario.plain() || matches!(scenario, Scenario::Waking | Scenario::Slow) {
+        if scenario.plain() || scenario.disk() || matches!(scenario, Scenario::Waking | Scenario::Slow | Scenario::Reserving) {
             self.log.retain(|e| e.scope != Some(Kind::Air));
         }
         if scenario == Scenario::Miles {

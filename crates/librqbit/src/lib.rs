@@ -65,6 +65,7 @@ pub mod journal;
 pub mod limits;
 mod listen;
 mod merge_streams;
+mod moment;
 mod mse;
 mod on_demand;
 mod peer_cap;
@@ -124,7 +125,7 @@ pub use listen::{ListenerMode, ListenerOptions};
 pub use mse::EncryptionMode;
 pub use read_cache::{ReadCache, ReadCacheConfig, ReadCacheStats, ReadMode};
 pub use read_only_check::{CheckedPieces, PieceRead, ReadOnlyCheck, TorrentLayout};
-pub use storage::kept::{KEPT_FOLDER, KeptEnds};
+pub use storage::kept::{KEPT_FOLDER, KeptEnds, PARTS_FOLDER};
 pub use peer_connection::PeerConnectionOptions;
 pub use peer_book::{MAX_REMEMBERED_PEERS, PeerBook, REMEMBERED_PEERS, SameWay, UsefulPeer};
 pub use peer_rules::PeerRulesConfig;
@@ -138,8 +139,8 @@ pub use torrent_state::live::peer::stats::snapshot::{
     PeerStats, PeerStatsFilter, PeerStatsFilterState, PeerStatsSnapshot,
 };
 pub use torrent_state::{
-    AskedPiece, CheckFiles, CheckPhase, CheckStats, CheckedFile, FileStream, FoundPiece, HandMade,
-    ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, PieceToRead, RestOfCheck,
+    AskedPiece, CheckFiles, CheckPhase, CheckStats, CheckedFile, DiskWork, FileStream, FoundPiece, HandMade,
+    ManagedTorrent, ManagedTorrentShared, ManagedTorrentState, PieceToRead, ReservedRoom, RestOfCheck,
     TorrentFile, TorrentFileSource, TorrentMetadata, TorrentStateLive, TorrentStats,
     TorrentStatsState, TrackerStatus, UploadCheckFailure, OtherFiles,
 };

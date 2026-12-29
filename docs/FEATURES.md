@@ -34,6 +34,7 @@ torrent's name and size, the download folder, one line with the other options, a
 - You are told before the start how much space the ticked files lack, whether the drive is connected, whether the folder
   can be written to, and which files are in it already
 - Added paused, a torrent may have no file ticked at all: you choose them later on its Files tab, and it starts only then
+- Untick every file of a torrent in the list and it stops, with what is downloaded left on the disk. Tick some again and it goes on from there
 - Options as in qBittorrent: add paused, stop once the file list is there (a `.torrent` has it from the start) or the
   files are checked, first in the queue, skip the hash check, content layout (original, with a subfolder, without one), file names left out by mask
 - A torrent that is in the list already is shown there, and its new trackers are added to it with one button
@@ -43,6 +44,8 @@ torrent's name and size, the download folder, one line with the other options, a
   pointer. The main window stays where it is: in the tray, minimized, behind the browser or on another monitor
 - The add dialog can be switched off (Settings → Downloads): then a torrent is added at once with your settings, no
   window comes up, and a notification says that it was added
+- Settings → Downloads → When adding → **Delete the original .torrent** permanently deletes a file you open or drop
+  only after a new download is saved, even when added paused. Off by default. Watch folders have their own setting.
 - `.torrent` files and magnet links open in BoltTorrent, if you want
 - Magnet links with `so=`, `ws=` and `x.pe=`; BitTorrent v2 and hybrid torrents (BEP 52)
 
@@ -63,14 +66,15 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 ## While it downloads
 
 - Watch a video or listen to audio before it is complete: the pieces it needs come first, seeking works, and there is an
-  `.m3u8` playlist for VLC and similar players
+  `.m3u8` playlist for VLC and similar players. Play starts a paused download by itself; a complete file plays whatever state its torrent is in
 - Sequential order, or first and last pieces first: for one torrent, in the add dialog, or for every new download in Settings
   → Downloads
 - Each file can be skipped or have a normal or high priority
 - Unfinished files can stay in a folder of their own and can have the ending `.!qB` or one of yours
-- Parts of files you did not choose can be kept in one folder of their own, so a torrent's folder has only your files
+- A torrent's folder has only the files you chose: what it needs of their neighbours lies in a hidden folder beside the
+  download, or in one folder for all downloads, or among the torrent's files if you like that better
 - Finished downloads can move to another folder, all together or file by file as each is complete
-- Disk space can be reserved for whole files. Skipped files take no space
+- Disk space can be reserved for whole files, and the list says how far that is; a pause stops it, and it goes on later. Skipped files take no space
 - When a drive has less than 2 GB left, its downloads pause, and go on once there is room. The limit is yours to set
 - Copies of `.torrent` files on adding and on completion
 
@@ -122,6 +126,9 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 ## Files and checks
 
 - Rename a torrent in the list, its files and its folders
+- **Rename files…** gives all files of a season new names at once, for a media library or as you like: correct one name and
+  the others follow, or write the rule yourself. It asks only about what is unclear, subtitles go with their video, and
+  **Undo** takes one rename back, **Put the torrent's own names back** all of them, at any time
 - **Move files…** takes a torrent to another folder or drive
 - **Use existing folder…** points a torrent at a folder that already has its files, under any name. They are checked by
   reading only, and nothing in the old folder is touched
@@ -147,6 +154,8 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
   torrent uses stay
 - For a download that was never finished the box is ticked already when its files go to the bin and all of them came
   through BoltTorrent. It is not when some of them were in the folder before
+- **What the disk is doing**: while it is busy the status bar says with what, how far it is and how many wait. A click opens
+  the list; it turns amber when work stands still or waits for a drive.
 - **Free up space**: click the free space at the bottom of the window. What you downloaded is listed biggest first, or
   longest without uploads. Tick what can go, then delete it or move it to another disk
 - Downloaded files get the Mark of the Web, on a Mac the quarantine mark, so the system checks them before opening. On by
@@ -196,7 +205,9 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
 - Notifications about added and finished torrents, errors and the VPN, with or without a sound
 - An e-mail when a download finishes: several recipients, STARTTLS or SSL/TLS
 - A program of yours when a torrent is added or finishes, with all of qBittorrent's parameters
-  (`%N %L %G %F %R %D %C %Z %T %I %J %K`)
+  (`%N %L %G %F %R %D %C %Z %T %I %J %K`). In the path of the program itself `%N`, `%F`, `%R` and `%T` are refused, because the
+  torrent's author would choose what is started; `%D` is there the folder you chose, without the torrent's own folder, and a
+  program that came with a torrent of the list is not started
 - The computer can be kept awake while something downloads or seeds
 - Quitting waits for the trackers to be told, no longer than you allow (Settings → Advanced)
 
@@ -240,7 +251,7 @@ A link to a file that is not a torrent (`.zip`, `.mp4`, an installer) downloads 
   you like
 - Peers with client, address, country (DB-IP Lite) and host name if you switch them on, TCP or uTP, encryption,
   progress, the files a peer has, what came from it and went to it, and qBittorrent's flags with a legend. One that dropped
-  off says when it is connected to again. Add peers by hand, copy the addresses of those you select, or
+  off says when it is connected to again. A box finds them by address, client, country or flag. Add peers by hand, copy the addresses of those you select, or
   ban them
 - Trackers with what each of them says: the seeds and peers it counts, how many peers it sent, when it is asked next. A table
   that sorts by any column in Classic. Add, remove, edit, announce now, copy the
@@ -353,7 +364,8 @@ All of it: [VPN](VPN.md).
 - Private torrents get no DHT and no peer exchange. Personal tracker keys never show in the window or the log
 - A SOCKS5 proxy: with it set, no torrent traffic of the regular network goes around it. The system proxy of `HTTP_PROXY`
   and `HTTPS_PROXY` is used only if you turn it on. Seeding through the VPN never uses either. A proxy chosen in **Settings → VPN**
-  also carries DHT and uTP, if it can
+  also carries DHT and uTP, if it can. RSS feeds, indexers and the search of archive.org go through the same proxy if you turn that on; an
+  indexer on this computer is asked directly
 - An IP blocklist from a URL or a file (P2P or eMule format); bans of a peer, an address, a subnet or a range,
   one or a pasted list, copied or saved as an `ipfilter.dat`
 - Anonymous mode

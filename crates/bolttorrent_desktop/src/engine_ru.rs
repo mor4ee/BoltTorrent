@@ -92,6 +92,10 @@ const SAYS: &[(&str, &str)] = &[
     ("Could not give the file its name in {}", "Не удалось дать файлу его имя в папке {}"),
     ("This download is already in the list", "Эта загрузка уже есть в списке"),
     ("Choose a folder for the download", "Выберите папку для загрузки"),
+    (
+        "BoltTorrent gives this name to its own hidden folders beside downloads. Choose a folder with another name",
+        "Так BoltTorrent называет свои скрытые папки рядом с\u{a0}загрузками. Выберите папку с\u{a0}другим именем",
+    ),
     ("\"{}\" cannot be a file's name", "Файл нельзя назвать «{}»"),
     ("The file is there already", "Файл уже на месте"),
     ("Removed from the list, but {} stays", "Убрано из списка, но {} остался"),
@@ -175,10 +179,6 @@ const SAYS: &[(&str, &str)] = &[
     (
         "File selection is available only for downloads",
         "Файлы выбираются только у загрузок",
-    ),
-    (
-        "At least one file must be downloaded. To stop the whole download, pause it",
-        "Хотя бы один файл должен качаться. Чтобы остановить всё, поставьте загрузку на паузу",
     ),
     (
         "File priority is available only for downloads. Air seeds every file it has",
@@ -402,6 +402,18 @@ const SAYS: &[(&str, &str)] = &[
     (
         "Could not clear the saved piece data of its folder",
         "Не удалось сбросить сохранённые данные о кусках её прежней папки",
+    ),
+    (
+        "BoltTorrent keeps files of its own in {}. Choose another folder",
+        "В {} BoltTorrent хранит свои файлы. Выберите другую папку",
+    ),
+    (
+        "One of its files in {} has a name BoltTorrent keeps for files of its own",
+        "Имя одного из её файлов в {} BoltTorrent держит для своих файлов",
+    ),
+    (
+        "BoltTorrent keeps files of its own under a name this torrent has. Add it by hand to download it",
+        "В этой раздаче есть имя, под которым BoltTorrent хранит свои файлы. Чтобы скачать её, добавьте её вручную",
     ),
     (
         "{} is not a valid folder path",
@@ -811,6 +823,27 @@ const SAYS: &[(&str, &str)] = &[
         "в списке рабочего стола по-прежнему другая программа",
     ),
     ("Could not write playlist", "Не удалось записать плейлист"),
+    ("This file was deleted from the disk", "Этот файл удалён с\u{a0}диска"),
+    (
+        "The download waits in the queue. It plays when its turn comes, or at once with Force start",
+        "Загрузка ждёт в\u{a0}очереди. Смотреть можно, когда дойдёт её черёд, или сразу, если запустить вне очереди",
+    ),
+    (
+        "All downloads are paused. Resume them first",
+        "Все загрузки на паузе. Сначала продолжите их",
+    ),
+    (
+        "The download is stopped because its drive is almost full",
+        "Загрузка остановлена: на её диске почти нет места",
+    ),
+    (
+        "The download has not started yet. Try again in a moment",
+        "Загрузка ещё не началась. Попробуйте чуть позже",
+    ),
+    (
+        "None of the files chosen for download is a video or audio file",
+        "Среди выбранных файлов нет ни видео, ни музыки",
+    ),
     // ---- mail and passwords
     (
         "Write the address the mail comes from",
@@ -922,6 +955,9 @@ const SAYS: &[(&str, &str)] = &[
     ("the server did not answer in time", "сервер не ответил вовремя"),
     ("the answer broke off", "ответ оборвался"),
     ("the request failed", "запрос не удался"),
+    ("the SOCKS5 proxy does not answer", "прокси SOCKS5 не отвечает"),
+    ("the SOCKS5 proxy does not accept the name and password", "прокси SOCKS5 не принял имя и\u{a0}пароль"),
+    ("the SOCKS5 proxy could not reach the server", "прокси SOCKS5 не достучался до сервера"),
     ("didn't finish in {} s", "не ответил за {} с"),
     ("the plugin stopped with an error", "плагин остановился с ошибкой"),
     ("the plugin doesn't load ({})", "плагин не запускается ({})"),
@@ -1008,6 +1044,10 @@ const SAYS: &[(&str, &str)] = &[
         "At least one file must stay. To delete all of them, remove the torrent with its files",
         "Хотя бы один файл должен остаться. Чтобы удалить все, уберите раздачу вместе с файлами",
     ),
+    (
+        "No file of this download is chosen, so it stands and none can be deleted alone. Tick a file that is to stay first, or remove the torrent with its files",
+        "В этой раздаче не выбран ни один файл, она стоит, и удалить файлы по отдельности нельзя. Сначала отметьте файл, который останется, или уберите раздачу вместе с файлами",
+    ),
     ("None of these files is on the disk", "Этих файлов нет на диске"),
     ("{} is a file of \"{}\" too", "{} нужен ещё и раздаче «{}»"),
     ("{} is a file of \"{}\" now", "{} теперь принадлежит раздаче «{}»"),
@@ -1043,6 +1083,14 @@ const SAYS: &[(&str, &str)] = &[
         "A deletion of its files is not finished. Connect their drive and check the files",
         "Удаление её файлов не закончено. Подключите их диск и проверьте файлы",
     ),
+    // A rename of many files at once (issue #170).
+    (
+        "The renaming of its files was interrupted. Is the drive of {} connected?",
+        "Переименование её файлов прервалось. Подключён ли диск с\u{a0}{}?",
+    ),
+    ("The renaming of its files was interrupted", "Переименование её файлов прервалось"),
+    ("Could not note what is being renamed, so nothing was", "Не удалось записать, что переименовывается, поэтому ничего не изменилось"),
+    ("\"{}\" cannot be renamed", "«{}» не переименовать"),
     (
         "The deletion of its files is not finished. Is the drive of {} connected?",
         "Удаление её файлов не закончено. Подключён ли диск с {}?",
@@ -1163,6 +1211,7 @@ const SAYS: &[(&str, &str)] = &[
         "{} на диске без корзины, поэтому ничего не удалено. Удалите файлы вручную или выберите «Сразу насовсем» в\u{a0}настройках загрузок",
     ),
     ("{} already exists. Choose a different name", "{} уже есть. Выберите другое имя"),
+    ("{} already exists", "{} уже есть"),
     (
         "{} is being seeded in Air ({}). Choose a different name",
         "{} раздаётся в Эфире («{}»). Выберите другое имя",

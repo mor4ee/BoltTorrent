@@ -7,7 +7,15 @@ use crate::input_tests::fit::sources::Dictionary;
 
 /// Names made of the same letters as the window's own words: a folder and an RSS folder of the demo, a
 /// country's code, a site cut short.
-const NAMES: &[&str] = &["Downloads", "Series", "GB", "Internet Archive — 19…"];
+const NAMES: &[&str] = &[
+    "Downloads",
+    "Series",
+    "GB",
+    "Internet Archive — 19…",
+    // A folder of the season in the demo, and the rule read from the names of its files.
+    "Season 1",
+    "episode {} - {} - {}",
+];
 
 /// A name, a path, a key (a Mac's has its signs before it), or a page that is not translated: what a
 /// version brought is in English and Russian.
@@ -17,7 +25,8 @@ fn a_name(text: &str, scene: &Scene) -> bool {
         || text.strip_prefix("BoltTorrent").is_some_and(version)
         || text.trim_start_matches(['⌘', '⇧', '⌥', '⌃']).chars().count() == 1
         || text.contains(":\\")
-        || text.ends_with(':') && text.len() == 2
+        // A drive, also between two facts of a line.
+        || matches!(text.trim_matches([' ', '·']), t if t.ends_with(':') && t.len() == 2)
         || matches!(scene.open(), "news" | "whatsnew")
 }
 

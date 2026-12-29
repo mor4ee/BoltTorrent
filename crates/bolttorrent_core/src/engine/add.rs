@@ -20,9 +20,24 @@ pub struct AddRequest {
     pub opts: crate::adding::AddOptions,
 }
 
+pub(super) struct Added {
+    pub(super) hash: String,
+    analysis: Option<Analysis>,
+    merged: bool,
+}
+
 impl Engine {
     pub fn add_request(&self, req: AddRequest) -> Answer<String> {
-        self.run(|sh| async move { Ok(sh.add_request(req).await?.0) })
+        self.run(|sh| async move { Ok(sh.add_request(req).await?.hash) })
+    }
+
+    /// The hash and whether a new torrent was saved. Merging trackers is also a success,
+    /// but must never cost the user the .torrent file they opened.
+    pub fn add_request_with_status(&self, req: AddRequest) -> Answer<(String, bool)> {
+        self.run(|sh| async move {
+            let added = sh.add_request(req).await?;
+            Ok((added.hash, !added.merged))
+        })
     }
 
     /// Adds an Air torrent. The files must already be complete in the chosen folder.
@@ -36,12 +51,12 @@ impl Engine {
             ratio_limit: None,
             opts: Default::default(),
         };
-        self.run(|sh| async move { sh.add_request(req).await?.1.context("missing Air analysis") })
+        self.run(|sh| async move { sh.add_request(req).await?.analysis.context("missing Air analysis") })
     }
 }
 
 impl Shared {
-    pub(super) async fn add_request(&self, mut req: AddRequest) -> anyhow::Result<(String, Option<Analysis>)> {
+    pub(super) async fn add_request(&self, mut req: AddRequest) -> anyhow::Result<Added> {
         let source = self.load_source(req.kind, &mut req.source, false).await?;
         let meta = Arc::new(Metainfo::parse(&source.bytes)?);
         if req.kind == Kind::Air {
@@ -49,7 +64,7 @@ impl Shared {
         }
         if let Some(hash) = self.merge_duplicate(&req, &meta).await? {
             self.forget_urls(&hash);
-            return Ok((hash, None));
+            return Ok(Added { hash, analysis: None, merged: true });
         }
         // A magnet's `so=` chooses the files when the caller did not (read before the excluded
         // names fill `only_files`).
@@ -115,7 +130,8 @@ impl Shared {
         let carried = (req.kind == Kind::Intake)
             .then(|| req.opts.carried.take())
             .flatten();
-        let meta = match carried.as_ref().map_or(&renames, |c| &c.renames) {
+        let mut renames = renames;
+        let mut meta = match carried.as_ref().map_or(&renames, |c| &c.renames) {
             names if names.is_empty() => meta,
             names => {
                 let mut named = (*meta).clone();
@@ -123,6 +139,15 @@ impl Shared {
                 Arc::new(named)
             }
         };
+        if req.kind == Kind::Intake {
+            // Nothing of a torrent lies where the parts of others do (issue #180).
+            let off = crate::names::off_ours(&meta);
+            ensure!(off.is_empty() || carried.is_none(), "BoltTorrent keeps files of its own under a name this torrent has");
+            if !off.is_empty() {
+                crate::disk::apply_renames(Arc::make_mut(&mut meta), &off);
+                renames.extend(off);
+            }
+        }
         // The endings its unfinished files get and may have there already (issue #37).
         let meta = self.with_endings_of_new(meta, req.kind, carried.as_deref());
         // The folder of its own it gets in the chosen one, by the name asked for or the
@@ -131,7 +156,8 @@ impl Shared {
             plan.layout.unwrap_or_default(),
             &meta,
             plan.folder_name.as_deref(),
-        );
+        )
+        .map(|name| if req.kind == Kind::Intake && crate::disk::is_ours(&name) { format!("_{name}") } else { name });
         let content_in = |base: &Path| match &own_root {
             Some(name) => base.join(name),
             None => base.to_owned(),
@@ -151,21 +177,29 @@ impl Shared {
             (content_in(&req.folder), root)
         };
         let meta = off_workers(|| endings::without_absent(meta, &folder));
-        // Removed with its files a moment ago and added again: they are gone in a moment.
-        for _ in 0..40 {
-            if self.ensure_not_deleting(&folder, &meta).is_ok() {
-                break;
+        // Removed with its files a moment ago and added again: they are gone in a moment. The removal may
+        // hold the lock and begin with the files only when it lets go of it (issue #176): then it is
+        // waited for again.
+        let mut waits = 40;
+        let (_guard, only_ours) = loop {
+            while waits > 0 && self.ensure_not_deleting(&folder, &meta).is_err() {
+                waits -= 1;
+                tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        // Looked at after that wait: what was there of the one before is not somebody's file.
-        let only_ours = req.kind == Kind::Intake
-            && carried.is_none()
-            && off_workers(|| qb_disk::starts_incomplete(plan.skip_check, &meta, &folder));
-        let _guard = self.lock_open().await?;
+            // Looked at after that wait: what was there of the one before is not somebody's file.
+            let only_ours = req.kind == Kind::Intake
+                && carried.is_none()
+                && off_workers(|| qb_disk::starts_incomplete(plan.skip_check, &meta, &folder));
+            let guard = self.lock_open().await?;
+            if waits == 0 || self.ensure_not_deleting(&folder, &meta).is_ok() {
+                break (guard, only_ours);
+            }
+        };
         if req.kind == Kind::Intake {
             self.check_download_paths(&folder, &meta)?;
+            self.ensure_off_parts(&req.folder, &folder, &meta)?;
             if let Some(target) = &final_folder {
+                self.ensure_off_parts(target, &content_in(target), &meta)?;
                 // Where it moves when finished must not be Air's either.
                 let moved_to = content_in(target);
                 self.ensure_apart_from_air(&moved_to, &meta)?;
@@ -237,6 +271,7 @@ impl Shared {
             ..Seed::default()
         };
         seed.set_endings(&meta.endings);
+        let is_brought = carried.is_some();
         if let Some(carried) = carried {
             carried.apply(&mut seed);
             // The copies it gave away before are marks without a date, not events.
@@ -267,7 +302,7 @@ impl Shared {
                 }
             }
         }
-        off_workers(|| self.give_parts_a_place(&mut seed, &meta, &source.bytes));
+        off_workers(|| self.give_parts_a_place(&mut seed, &meta, &source.bytes, is_brought));
         let saved = self.commit(|store| {
             let queue_before: Vec<u32> = store.seeds.iter().map(|s| s.queue_pos).collect();
             if seed.kind == Kind::Intake && plan.add_to_top {
@@ -299,6 +334,9 @@ impl Shared {
         });
         if let Err(e) = saved.await {
             let _ = std::fs::remove_file(&seed.torrent_file);
+            if let Some(parts) = &seed.parts {
+                self.parts_folder_over(&parts.folder);
+            }
             return Err(e);
         }
         self.forget_urls(&hash);
@@ -313,6 +351,6 @@ impl Shared {
             self.attach(session, &seed, source.peers, false).await;
         }
         self.finish_action(seed.kind).await?;
-        Ok((hash, air))
+        Ok(Added { hash, analysis: air, merged: false })
     }
 }

@@ -1,10 +1,10 @@
-## BoltTorrent 2.9.2 · Unofficial Windows fork
+## BoltTorrent · Unofficial Windows fork
 
-> **[PR #173](https://github.com/Piwqust/BoltTorrent/pull/173) was merged.** The next official BoltTorrent release will include the option to delete the original `.torrent` file after manually adding a download.
+> **[PR #173](https://github.com/Piwqust/BoltTorrent/pull/173) was merged.** [BoltTorrent 2.9.3](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.3) includes the option to delete the original `.torrent` file after manually adding a download.
 >
-> **Автор BoltTorrent принял [наш PR #173](https://github.com/Piwqust/BoltTorrent/pull/173).** В следующей официальной версии можно будет автоматически удалять исходный файл `.torrent` после ручного добавления загрузки.
+> **Автор BoltTorrent принял [наш PR #173](https://github.com/Piwqust/BoltTorrent/pull/173).** Начиная с [официальной версии 2.9.3](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.3) можно автоматически удалять исходный файл `.torrent` после ручного добавления загрузки.
 
-**[Download this fork · Скачать сборку форка (Windows x64, portable ZIP, 41.9 MB)](https://github.com/mor4ee/BoltTorrent/releases/download/2.9.2-manual.1/BoltTorrent-2.9.2-manual-windows-x64.zip)** · [Release notes / О релизе](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.2-manual.1)
+**[Download the earlier 2.9.2 build · Скачать прежнюю сборку 2.9.2 (Windows x64, portable ZIP, 41.9 MB)](https://github.com/mor4ee/BoltTorrent/releases/download/2.9.2-manual.1/BoltTorrent-2.9.2-manual-windows-x64.zip)** · [Release notes / О релизе](https://github.com/mor4ee/BoltTorrent/releases/tag/2.9.2-manual.1)
 
 This fork can automatically delete the original `.torrent` file after you manually add a new download. [BoltTorrent 2.9.2](https://github.com/Piwqust/BoltTorrent/releases/tag/v2.9.2) offers this option only for watch folders. To enable it, go to **Settings → Downloads → When adding → Delete the original .torrent**.
 

@@ -175,31 +175,9 @@ pub(super) fn send_to_drive(file: &File) -> std::io::Result<()> {
 pub(crate) fn set_len_with_room(file: &File, length: u64) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        use std::os::{fd::AsRawFd as _, unix::fs::MetadataExt as _};
+        use std::os::unix::fs::MetadataExt as _;
         let has = file.metadata()?.blocks() * 512;
-        if length > has {
-            let mut want = libc::fstore_t {
-                fst_flags: libc::F_ALLOCATECONTIG | libc::F_ALLOCATEALL,
-                fst_posmode: libc::F_PEOFPOSMODE,
-                fst_offset: 0,
-                fst_length: i64::try_from(length - has).unwrap_or(i64::MAX),
-                fst_bytesalloc: 0,
-            };
-            // SAFETY: the File owns the live descriptor and `want` outlives both calls.
-            let given = unsafe {
-                libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut want) == 0 || {
-                    want.fst_flags = libc::F_ALLOCATEALL; // not in one piece
-                    libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut want) == 0
-                }
-            };
-            if !given {
-                let e = std::io::Error::last_os_error();
-                // exFAT and network drives do not know it: the size alone, as before.
-                if e.kind() == std::io::ErrorKind::StorageFull {
-                    return Err(e);
-                }
-            }
-        }
+        take_room(file, length.saturating_sub(has))?;
     }
     #[cfg(target_os = "linux")]
     {
@@ -210,14 +188,7 @@ pub(crate) fn set_len_with_room(file: &File, length: u64) -> std::io::Result<()>
             let want = libc::off_t::try_from(length)
                 .map_err(|_| std::io::Error::from(std::io::ErrorKind::FileTooLarge))?;
             // Asked first: `fallocate` would take all there is before it says that it is too little.
-            // SAFETY: all zeros is a valid statvfs, and the File owns the live descriptor.
-            let mut drive: libc::statvfs = unsafe { std::mem::zeroed() };
-            if unsafe { libc::fstatvfs(file.as_raw_fd(), &raw mut drive) } == 0
-                && drive.f_blocks > 0
-                && length - has > drive.f_bavail.saturating_mul(drive.f_frsize)
-            {
-                return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
-            }
+            ensure_room(file, length - has)?;
             // What is written stays, the rest of the room is given and reads as zeros.
             // SAFETY: the File owns the live descriptor.
             while unsafe { libc::fallocate(file.as_raw_fd(), 0, 0, want) } != 0 {
@@ -236,6 +207,52 @@ pub(crate) fn set_len_with_room(file: &File, length: u64) -> std::io::Result<()>
         }
     }
     file.set_len(length)
+}
+
+/// Takes `bytes` on the drive after what the file has of it.
+#[cfg(target_os = "macos")]
+pub(super) fn take_room(file: &File, bytes: u64) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    if bytes == 0 {
+        return Ok(());
+    }
+    let mut want = libc::fstore_t {
+        fst_flags: libc::F_ALLOCATECONTIG | libc::F_ALLOCATEALL,
+        fst_posmode: libc::F_PEOFPOSMODE,
+        fst_offset: 0,
+        fst_length: i64::try_from(bytes).unwrap_or(i64::MAX),
+        fst_bytesalloc: 0,
+    };
+    // SAFETY: the File owns the live descriptor and `want` outlives both calls.
+    let given = unsafe {
+        libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut want) == 0 || {
+            want.fst_flags = libc::F_ALLOCATEALL; // not in one piece
+            libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut want) == 0
+        }
+    };
+    if !given {
+        let e = std::io::Error::last_os_error();
+        // exFAT and network drives do not know it: the size alone, as before.
+        if e.kind() == std::io::ErrorKind::StorageFull {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// An error when the drive of the file has less than `bytes` left. One that does not say has enough.
+#[cfg(target_os = "linux")]
+pub(super) fn ensure_room(file: &File, bytes: u64) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: all zeros is a valid statvfs, and the File owns the live descriptor.
+    let mut drive: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatvfs(file.as_raw_fd(), &raw mut drive) } == 0
+        && drive.f_blocks > 0
+        && bytes > drive.f_bavail.saturating_mul(drive.f_frsize)
+    {
+        return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
+    }
+    Ok(())
 }
 
 /// Whether the file can have parts that were never written and take no room.
@@ -341,8 +358,27 @@ pub(crate) fn lies(path: &Path, length: u64) -> Lies {
 
 #[cfg(windows)]
 pub(super) fn wide(path: &Path) -> Vec<u16> {
-    use std::os::windows::ffi::OsStrExt;
-    path.as_os_str().encode_wide().chain(Some(0)).collect()
+    use std::{
+        ffi::OsString,
+        os::windows::ffi::OsStrExt,
+        path::{Component, Prefix},
+    };
+    // From 260 letters on (248 for a folder) Windows takes a path only by its long form, as `std` gives it.
+    let long = || {
+        let whole = std::path::absolute(path).ok()?;
+        let mut name = OsString::from(r"\\?\");
+        match whole.components().next()? {
+            Component::Prefix(p) if matches!(p.kind(), Prefix::Disk(_)) => name.push(&whole),
+            Component::Prefix(p) if matches!(p.kind(), Prefix::UNC(..)) => {
+                name.push(r"UNC\");
+                name.push(whole.to_str()?.strip_prefix(r"\\")?);
+            }
+            _ => return None,
+        }
+        Some(name)
+    };
+    let name = if path.as_os_str().len() < 240 { None } else { long() };
+    name.as_deref().unwrap_or(path.as_os_str()).encode_wide().chain(Some(0)).collect()
 }
 
 /// The room a file of `length` takes: less than its length when it is sparse.
@@ -515,11 +551,16 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Two names that differ in case only: one file on Windows and a Mac. Where they are two, the rename itself
+/// refuses (`rename_noreplace`).
+pub(crate) fn only_case_differs(from: &Path, to: &Path) -> bool {
+    from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase()
+}
+
 /// Renames a file, making its folder first. Never over another file; a change of case only
 /// is allowed (the same file on Windows and macOS).
 pub(crate) fn rename_file(from: &Path, to: &Path) -> anyhow::Result<()> {
-    let same_file = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
-    if !same_file && std::fs::symlink_metadata(to).is_ok() {
+    if !only_case_differs(from, to) && std::fs::symlink_metadata(to).is_ok() {
         bail!("{} already exists", to.display());
     }
     if let Some(dir) = to.parent() {
